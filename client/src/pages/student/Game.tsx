@@ -31,6 +31,7 @@ interface GameState {
   achievements: { id: string; icon: string; title: Localized; unlockedAt: string }[];
   lesson: LessonView | null;
   economy: { demolishRefundPercent: number };
+  stats: { correctAnswers: number; buildings: number; population: number; techs: number; totalEarned: number };
   progress?: { levelUp?: { from: number; to: number }; missionsCompleted: { id: string; reward: number }[]; achievements: string[] };
 }
 
@@ -158,11 +159,11 @@ export default function Game() {
           <AvatarImg avatar={state.profile.avatar} className="size-9 sm:size-11" />
           <div className="hidden leading-tight sm:block">
             <div className="max-w-[9rem] truncate text-sm font-semibold text-white sm:max-w-none">{city.name}</div>
-            <div className="text-xs text-sky-300">{t("level")} {city.level} · {loc(levelRule(city.level)?.name)}</div>
+            <button className="text-xs text-sky-300 hover:underline" onClick={() => setPanel("missions")}>{t("level")} {city.level} · {loc(levelRule(city.level)?.name)}</button>
           </div>
         </div>
         <div className="hud-panel pointer-events-auto relative flex items-center gap-1 rounded-2xl p-1 text-sm font-semibold sm:p-1.5">
-          <span className="rounded-xl px-2 py-1.5 text-xs text-sky-300 sm:hidden">Lv {city.level}</span>
+          <button className="rounded-xl px-2 py-1.5 text-xs text-sky-300 sm:hidden" onClick={() => setPanel("missions")} aria-label={t("nextLevel")}>Lv {city.level}</button>
           <span className="flex items-center gap-1.5 rounded-xl bg-amber-400/10 px-2.5 py-1.5 text-amber-200" data-testid="gold-balance"><Coins className="size-4" /> {fmt(state.wallet.gold)}</span>
           <span className="hidden items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-violet-200 sm:flex"><FlaskConical className="size-4" /> {fmt(state.wallet.researchPoints)}</span>
           <span className="hidden items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-sky-200 md:flex"><Users className="size-4" /> {fmt(city.population)}</span>
@@ -259,13 +260,32 @@ export default function Game() {
       <Modal open={panel === "missions"} onClose={() => setPanel(null)} wide title={t("missions")}>
         <div className="space-y-5">
           {next && (
-            <div className="rounded-xl bg-sky-500/10 p-3 ring-1 ring-sky-300/20">
-              <div className="text-sm font-semibold text-white">{t("nextLevel")}: {loc(next.name)}</div>
-              <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
-                <Badge tone={city.population >= next.requires.population ? "green" : "slate"}>{t("population")} {fmt(city.population)}/{fmt(next.requires.population)}</Badge>
-                <Badge>{t("correctAnswers")} ≥ {next.requires.correctAnswers}</Badge><Badge>{t("buildings")} ≥ {next.requires.buildings}</Badge><Badge>{t("technologies")} ≥ {next.requires.techs}</Badge>
-                {next.requires.mustHave.map((alts) => <Badge key={alts.join()} tone={alts.some((a) => city.buildings.some((b) => b.definitionId === a)) ? "green" : "amber"}>{alts.map((a) => loc(byId.get(a)?.name)).join(" / ")}</Badge>)}
-              </div>
+            <div className="rounded-xl bg-sky-500/10 p-3 ring-1 ring-sky-300/20" data-testid="level-progress">
+              <div className="text-sm font-semibold text-white">{t("levelReqTitle")}: <span className="text-sky-300">{city.level + 1} — {loc(next.name)}</span></div>
+              <ul className="mt-2 space-y-1.5 text-sm">
+                {([
+                  [t("correctAnswers"), state.stats.correctAnswers, next.requires.correctAnswers],
+                  [t("buildings"), state.stats.buildings, next.requires.buildings],
+                  [t("population"), state.stats.population, next.requires.population],
+                  [t("technologies"), state.stats.techs, next.requires.techs],
+                  [t("goldEarned"), state.stats.totalEarned, next.requires.totalEarned],
+                ] as [string, number, number][]).filter(([, , need]) => need > 0).map(([label, have, need]) => (
+                  <li key={label} className="flex items-center gap-2">
+                    <span className={have >= need ? "text-emerald-400" : "text-rose-400"}>{have >= need ? "✓" : "✗"}</span>
+                    <span className="flex-1 text-slate-200">{label}</span>
+                    <span className={cx("tabular-nums", have >= need ? "text-emerald-300" : "text-white")}>{fmt(Math.min(have, need))} / {fmt(need)}</span>
+                  </li>
+                ))}
+                {next.requires.mustHave.map((alts) => {
+                  const ok = alts.some((a) => city.buildings.some((b) => b.definitionId === a));
+                  return (
+                    <li key={alts.join()} className="flex items-center gap-2">
+                      <span className={ok ? "text-emerald-400" : "text-rose-400"}>{ok ? "✓" : "✗"}</span>
+                      <span className="flex-1 text-slate-200">{alts.map((a) => loc(byId.get(a)?.name)).join(" / ")}</span>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           )}
           {(["DAILY", "SPECIAL"] as const).map((type) => (

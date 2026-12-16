@@ -13,7 +13,7 @@ import { economyForStudent } from "../services/economy.js";
 import { leaderboard } from "../services/leaderboard.js";
 import { nextPracticeQuestion, studentLessonView, submitAnswer } from "../services/lessons.js";
 import { emitStudentProgress } from "../services/notify.js";
-import { dayKey } from "../services/progression.js";
+import { computeStats, dayKey } from "../services/progression.js";
 import { researchTech, techTreeForStudent } from "../services/tech.js";
 
 export const playRouter = Router();
@@ -35,6 +35,7 @@ async function stateFor(studentId: string) {
   ]);
   const techs = await prisma.studentTechnology.findMany({ where: { studentId }, select: { techId: true } });
   const { economy } = await economyForStudent(studentId);
+  const stats = await computeStats(prisma as never, studentId);
   return {
     profile: { id: profile.id, fullName: profile.fullName, avatar: profile.avatar, currentStreak: profile.currentStreak, bestStreak: profile.bestStreak, classId: profile.membership?.class.id, className: profile.membership?.class.name },
     wallet: { gold: wallet.gold, researchPoints: wallet.researchPoints, totalEarned: wallet.totalEarned },
@@ -44,6 +45,8 @@ async function stateFor(studentId: string) {
     achievements: achievements.map((a) => ({ id: a.achievementId, icon: a.achievement.icon, title: a.achievement.title as Localized, unlockedAt: a.unlockedAt })),
     lesson,
     economy: { demolishRefundPercent: economy.demolishRefundPercent },
+    // Progress toward the next city level (what the student has vs. what is required).
+    stats: { correctAnswers: stats.correctAnswers, buildings: stats.buildings, population: stats.population, techs: stats.techs, totalEarned: stats.totalEarned },
   };
 }
 

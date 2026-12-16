@@ -101,6 +101,8 @@ export const ru: Dict = {
   "currentPassword": "Текущий пароль",
   "haveAccountLogin": "Уже зарегистрированы?",
   "passwordChanged": "Пароль изменён",
+  "goldEarned": "Заработано золота",
+  "levelReqTitle": "Чтобы перейти на следующий уровень",
   "loginTitle": "Вход",
   "loginField": "Логин или email",
   "loginFieldHint": "Ученики: ваш логин. Учителя: ваш email.",

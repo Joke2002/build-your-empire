@@ -102,6 +102,8 @@ export const en = {
   "currentPassword": "Current password",
   "haveAccountLogin": "Already registered?",
   "passwordChanged": "Password changed",
+  "goldEarned": "Gold earned",
+  "levelReqTitle": "To reach the next level",
   "loginTitle": "Sign in",
   "loginField": "Login or email",
   "loginFieldHint": "Students: your login. Teachers: your email.",

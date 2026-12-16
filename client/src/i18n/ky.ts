@@ -101,6 +101,8 @@ export const ky: Dict = {
   "currentPassword": "Азыркы сырсөз",
   "haveAccountLogin": "Мурун катталгансызбы?",
   "passwordChanged": "Сырсөз өзгөртүлдү",
+  "goldEarned": "Табылган алтын",
+  "levelReqTitle": "Кийинки деңгээлге өтүү үчүн",
   "loginTitle": "Кирүү",
   "loginField": "Логин же email",
   "loginFieldHint": "Окуучулар: логиниңиз. Мугалимдер: email дарегиңиз.",

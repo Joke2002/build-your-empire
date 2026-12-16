@@ -73,7 +73,7 @@ function TechList({ techs, researchPoints, categories, onResearch, busyId, byId 
   const cats = [...new Set(techs.map((x) => x.category))];
   return (
     <div className="space-y-4" data-testid="tech-list">
-      <div className="sticky top-0 z-10 -mx-5 -mt-5 flex items-center gap-2 bg-panel px-5 py-3 text-sm text-violet-200"><FlaskConical className="size-4" /> {t("research")}: <b className="text-white">{fmt(researchPoints)}</b></div>
+      <div className="sticky -top-5 z-10 -mx-5 -mt-5 flex items-center gap-2 border-b border-white/8 bg-panel px-5 py-3 text-sm text-violet-200"><FlaskConical className="size-4" /> {t("research")}: <b className="text-white">{fmt(researchPoints)}</b></div>
       {cats.map((c) => (
         <section key={c}>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: CAT_COLOR[c] }}>{loc(categories[c])}</h3>
