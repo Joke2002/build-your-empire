@@ -1,0 +1,402 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  BookOpen, Building2, ChevronDown, Coins, Construction, Cpu, FlaskConical, Landmark, LogOut, Menu as MenuIcon, Package, RotateCw,
+  Settings, Sparkles, Target, Trees, Trophy, Users, X,
+} from "lucide-react";
+import {
+  BUILDING_CATEGORIES, DECORATION_IDS, EV, ROAD_IDS, demolishRefund, type AnswerResult, type BuildingCategory, type BuildingDefinitionDTO,
+  type CityDTO, type Localized, type PublicQuestion, type TerritoryDTO,
+} from "@empire/shared";
+import { BuildingPanel } from "../../components/BuildingPanel";
+import { QuestionCard } from "../../components/QuestionCard";
+import { TechTree, type TechNode } from "../../components/TechTree";
+import { AvatarImg, Badge, Button, ConfirmDialog, LanguageSwitcher, Modal, PageLoader, Select, cx, fmt, toast } from "../../components/ui";
+import { useT } from "../../i18n";
+import { api, ApiError } from "../../lib/api";
+import { getSocket } from "../../lib/socket";
+import { useAuth } from "../../store/auth";
+import { useCatalog, useQuality } from "../../store/catalog";
+import { CityScene, type CityMode } from "../../three/CityScene";
+import { LeaderboardTable, LB_CATEGORIES } from "../teacher/Insights";
+
+interface Mission { id: string; type: "DAILY" | "SPECIAL"; title: Localized; description: Localized; target: number; progress: number; completed: boolean; reward: number }
+interface LessonView { lesson: { id: string; title: string; status: string; round: number; mode: string }; question: PublicQuestion | null; answered: boolean; deadline: string | null }
+interface GameState {
+  profile: { id: string; fullName: string; avatar: string; currentStreak: number; bestStreak: number; className?: string };
+  wallet: { gold: number; researchPoints: number; totalEarned: number };
+  city: CityDTO;
+  unlockedTechs: string[];
+  missions: Mission[];
+  achievements: { id: string; icon: string; title: Localized; unlockedAt: string }[];
+  lesson: LessonView | null;
+  economy: { demolishRefundPercent: number };
+  progress?: { levelUp?: { from: number; to: number }; missionsCompleted: { id: string; reward: number }[]; achievements: string[] };
+}
+
+type Tool = "build" | "decor" | "infra" | "tech" | "inventory" | null;
+const TOOL_FILTER: Record<Exclude<Tool, null | "inventory">, (d: BuildingDefinitionDTO) => boolean> = {
+  build: (d) => !ROAD_IDS.includes(d.id) && !DECORATION_IDS.includes(d.id),
+  decor: (d) => DECORATION_IDS.includes(d.id) || d.id === "small_park" || d.id === "playground",
+  infra: (d) => d.category === "PUBLIC" || (d.category === "TRANSPORT" && !ROAD_IDS.includes(d.id)),
+  tech: (d) => !!d.requiredTech || d.category === "FUTURISTIC",
+};
+
+export default function Game() {
+  const { t, loc, err } = useT();
+  const logout = useAuth((s) => s.logout);
+  const { catalog, byId, load } = useCatalog();
+  const { quality, setQuality } = useQuality();
+  const [state, setState] = useState<GameState | null>(null);
+  const [mode, setMode] = useState<CityMode>({ kind: "view" });
+  const [selected, setSelected] = useState<string | null>(null);
+  const [tool, setTool] = useState<Tool>(null);
+  const [category, setCategory] = useState<BuildingCategory | "ALL">("ALL");
+  const [panel, setPanel] = useState<"questions" | "tech" | "missions" | "leaderboard" | "menu" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [territory, setTerritory] = useState<TerritoryDTO | null>(null);
+  const [demolish, setDemolish] = useState(false);
+  const [floaters, setFloaters] = useState<{ id: number; text: string }[]>([]);
+  const [questionsOpen, setQuestionsOpen] = useState(() => window.innerWidth >= 640);
+
+  const apply = useCallback((s: GameState) => {
+    setState((prev) => {
+      if (prev && s.wallet.gold > prev.wallet.gold) {
+        const id = Date.now();
+        setFloaters((f) => [...f.slice(-2), { id, text: `+${fmt(s.wallet.gold - prev.wallet.gold)}` }]);
+        setTimeout(() => setFloaters((f) => f.filter((x) => x.id !== id)), 1500);
+      }
+      return s;
+    });
+    if (s.progress?.levelUp) toast(`🏙️ ${t("levelUp")} → ${s.progress.levelUp.to}`, "gold");
+  }, [t]);
+  const refresh = useCallback(async () => { try { apply(await api<GameState>("/play/state")); } catch (e) { toast(err(e), "error"); } }, [apply, err]);
+
+  useEffect(() => { load(); refresh(); }, [load, refresh]);
+
+  // Real-time: wallet, lesson flow, missions, achievements and changes made on another device.
+  useEffect(() => {
+    const s = getSocket();
+    if (!s) return;
+    const onWallet = (w: GameState["wallet"]) => setState((st) => (st ? { ...st, wallet: w } : st));
+    const onLesson = () => api<LessonView | null>("/play/lesson").then((l) => { setState((st) => (st ? { ...st, lesson: l } : st)); if (l?.question && !l.answered) { setPanel(null); setQuestionsOpen(true); } }).catch(() => {});
+    const onMission = (m: { id: string; reward: number }) => toast(`🎯 ${t("missionDone")} +${m.reward}`, "gold");
+    const onAch = (a: { id: string }) => { const def = catalog?.achievements.find((x) => x.id === a.id); toast(`${def?.icon ?? "🏆"} ${t("achievementUnlocked")}: ${def ? loc(def.title) : a.id}`, "gold"); };
+    const onCity = () => refresh();
+    s.on(EV.WALLET_UPDATED, onWallet);
+    for (const ev of [EV.LESSON_STARTED, EV.LESSON_PAUSED, EV.LESSON_RESUMED, EV.LESSON_ENDED, EV.QUESTION_PUBLISHED]) s.on(ev, onLesson);
+    s.on(EV.MISSION_COMPLETED, onMission);
+    s.on(EV.ACHIEVEMENT_UNLOCKED, onAch);
+    s.on(EV.CITY_UPDATED, onCity);
+    s.on("connect", onLesson);
+    return () => {
+      s.off(EV.WALLET_UPDATED, onWallet);
+      for (const ev of [EV.LESSON_STARTED, EV.LESSON_PAUSED, EV.LESSON_RESUMED, EV.LESSON_ENDED, EV.QUESTION_PUBLISHED]) s.off(ev, onLesson);
+      s.off(EV.MISSION_COMPLETED, onMission); s.off(EV.ACHIEVEMENT_UNLOCKED, onAch); s.off(EV.CITY_UPDATED, onCity); s.off("connect", onLesson);
+    };
+  }, [catalog, loc, refresh, t]);
+
+  // Keyboard: R rotates, Esc cancels.
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).tagName === "INPUT" || (e.target as HTMLElement).tagName === "TEXTAREA") return;
+      if (e.key === "Escape") { setMode({ kind: "view" }); setSelected(null); }
+      if (e.key.toLowerCase() === "r") setMode((m) => (m.kind === "place" || m.kind === "move" ? { ...m, rotation: (m.rotation + 1) % 4 } : m));
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  const mutate = async (fn: () => Promise<GameState>, ok?: string) => {
+    setBusy(true);
+    try { const s = await fn(); apply(s); if (ok) toast(ok, "success"); return true; }
+    catch (e) { toast(err(e), "error"); if (e instanceof ApiError && e.status === 409) refresh(); return false; }
+    finally { setBusy(false); }
+  };
+
+  if (!state || !catalog) return <div className="h-dvh"><PageLoader /></div>;
+
+  const city = state.city;
+  const levelRule = (lvl: number) => catalog.cityLevels.find((l) => l.level === lvl);
+  const lockReason = (d: BuildingDefinitionDTO): string | null => {
+    if (city.level < d.minCityLevel) return t("requiresLevel", { level: d.minCityLevel });
+    if (d.requiredTech && !state.unlockedTechs.includes(d.requiredTech)) return t("requiresTech", { tech: d.requiredTech.replace(/_\d$/, "").replace(/_/g, " ") });
+    return null;
+  };
+  const sel = city.buildings.find((b) => b.id === selected);
+  const selDef = sel ? byId.get(sel.definitionId) : undefined;
+  const liveQ = state.lesson?.lesson.status === "RUNNING" && state.lesson.question && !state.lesson.answered;
+  const next = levelRule(city.level + 1);
+
+  return (
+    <div className="fixed inset-0 overflow-hidden bg-navy-950 select-none">
+      <div className="absolute inset-0" data-testid="city-canvas">
+        <CityScene
+          city={city} defs={byId} quality={quality} mode={mode} selectedId={selected}
+          onSelect={(id) => { setSelected(id); if (id) setTool(null); }}
+          labels={{ unlockFor: (c) => t("unlockFor", { cost: fmt(c) }) }}
+          onTerritory={setTerritory}
+          onPlace={async (x, z, rotation) => {
+            if (mode.kind !== "place") return;
+            const def = byId.get(mode.defId)!;
+            const ok = await mutate(() => api("/play/city/buildings", { body: { definitionId: mode.defId, x, z, rotation, idempotencyKey: crypto.randomUUID() } }), `${loc(def.name)} — ${t("placed")}`);
+            if (ok && state.wallet.gold - def.price < def.price) setMode({ kind: "view" }); // stay in place mode while affordable
+          }}
+          onRoads={(tiles) => mutate(() => api("/play/city/roads", { body: { tiles } }))}
+          onMove={async (id, x, z, rotation) => { if (await mutate(() => api(`/play/city/buildings/${id}`, { method: "PATCH", body: { x, z, rotation } }))) setMode({ kind: "view" }); }}
+        />
+      </div>
+
+      {/* ───── Top resource bar ───── */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2 sm:p-3">
+        <div className="hud-panel pointer-events-auto flex items-center gap-2.5 rounded-2xl p-1 sm:p-1.5 sm:pr-3">
+          <AvatarImg avatar={state.profile.avatar} className="size-9 sm:size-11" />
+          <div className="hidden leading-tight sm:block">
+            <div className="max-w-[9rem] truncate text-sm font-semibold text-white sm:max-w-none">{city.name}</div>
+            <div className="text-xs text-sky-300">{t("level")} {city.level} · {loc(levelRule(city.level)?.name)}</div>
+          </div>
+        </div>
+        <div className="hud-panel pointer-events-auto relative flex items-center gap-1 rounded-2xl p-1 text-sm font-semibold sm:p-1.5">
+          <span className="rounded-xl px-2 py-1.5 text-xs text-sky-300 sm:hidden">Lv {city.level}</span>
+          <span className="flex items-center gap-1.5 rounded-xl bg-amber-400/10 px-2.5 py-1.5 text-amber-200" data-testid="gold-balance"><Coins className="size-4" /> {fmt(state.wallet.gold)}</span>
+          <span className="hidden items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-violet-200 sm:flex"><FlaskConical className="size-4" /> {fmt(state.wallet.researchPoints)}</span>
+          <span className="hidden items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-sky-200 md:flex"><Users className="size-4" /> {fmt(city.population)}</span>
+          <span className="hidden rounded-xl px-2.5 py-1.5 text-emerald-300 md:block">+{fmt(city.incomePerHour)}{t("perHour")}</span>
+          {floaters.map((f) => <span key={f.id} className="animate-float-up pointer-events-none absolute -bottom-6 left-4 text-base font-bold text-amber-300">{f.text}</span>)}
+        </div>
+        <div className="hud-panel pointer-events-auto flex gap-0.5 rounded-2xl p-1 sm:gap-1 sm:p-1.5">
+          <HudBtn icon={<BookOpen />} label={t("questions")} active={questionsOpen} onClick={() => setQuestionsOpen(!questionsOpen)} dot={!!liveQ} />
+          <HudBtn icon={<FlaskConical />} label={t("techTree")} onClick={() => setPanel("tech")} />
+          <HudBtn icon={<Target />} label={t("missions")} onClick={() => setPanel("missions")} dot={state.missions.some((m) => !m.completed && m.progress > 0)} />
+          <HudBtn icon={<Trophy />} label={t("leaderboard")} onClick={() => setPanel("leaderboard")} className="hidden sm:flex" />
+          <HudBtn icon={<MenuIcon />} label={t("menu")} onClick={() => setPanel("menu")} />
+        </div>
+      </header>
+
+      {/* ───── Question panel (collapsible) ───── */}
+      {questionsOpen && (
+        <aside className="hud-panel absolute right-2 top-[4.5rem] z-10 flex max-h-[calc(100dvh-10.5rem)] w-[calc(100%-1rem)] flex-col rounded-2xl sm:right-3 sm:w-96 animate-in" data-testid="question-panel">
+          <div className="flex items-center justify-between border-b border-white/8 px-4 py-2.5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">{state.lesson ? <><span className="size-2 animate-pulse rounded-full bg-rose-400" /> {t("lessonLive")}: {state.lesson.lesson.title}</> : <><Sparkles className="size-4 text-amber-300" /> {t("practice")}</>}</div>
+            <button onClick={() => setQuestionsOpen(false)} className="rounded-lg p-1 text-slate-400 hover:bg-white/10" aria-label={t("close")}><ChevronDown className="size-4" /></button>
+          </div>
+          <div className="overflow-y-auto p-4"><QuestionsPanel state={state} onState={(f) => setState((s) => (s ? f(s) : s))} onAnswered={refresh} /></div>
+        </aside>
+      )}
+
+      {/* ───── Mode hint ───── */}
+      {mode.kind !== "view" && (
+        <div className="hud-panel absolute bottom-[5.5rem] left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-sm text-slate-200 animate-in">
+          <span className="hidden sm:inline">{mode.kind === "road" ? t("roadHint") : mode.kind === "move" ? t("moveHint") : t("placeHint")}</span>
+          {mode.kind === "place" && <span className="sm:hidden">{loc(byId.get(mode.defId)?.name)}</span>}
+          {(mode.kind === "place" || mode.kind === "move") && <Button size="sm" variant="secondary" onClick={() => setMode({ ...mode, rotation: (mode.rotation + 1) % 4 })}><RotateCw className="size-4" /></Button>}
+          <Button size="sm" variant="danger" onClick={() => setMode({ kind: "view" })}><X className="size-4" /></Button>
+        </div>
+      )}
+
+      {/* ───── Selected building ───── */}
+      {sel && selDef && mode.kind === "view" && (
+        <div className="absolute bottom-24 left-2 z-10 w-[calc(100%-1rem)] sm:left-3 sm:w-auto">
+          <BuildingPanel b={sel} def={selDef} gold={state.wallet.gold} refundPercent={state.economy.demolishRefundPercent} busy={busy} onClose={() => setSelected(null)}
+            onUpgrade={() => mutate(() => api(`/play/city/buildings/${sel.id}/upgrade`, { method: "POST" }))}
+            onMove={() => { setMode({ kind: "move", buildingId: sel.id, rotation: sel.rotation }); setSelected(null); }}
+            onRotate={() => mutate(() => api(`/play/city/buildings/${sel.id}`, { method: "PATCH", body: { x: sel.x, z: sel.z, rotation: (sel.rotation + 1) % 4 } }))}
+            onDemolish={() => setDemolish(true)} />
+        </div>
+      )}
+
+      {/* ───── Catalog drawer ───── */}
+      {tool && (
+        <div className="hud-panel absolute inset-x-2 bottom-[5.25rem] z-10 rounded-2xl p-3 sm:inset-x-3 animate-in" data-testid="catalog">
+          {tool === "inventory" ? <Inventory city={city} byId={byId} onPick={(id) => { setSelected(id); setTool(null); }} /> : (
+            <>
+              {tool === "build" && (
+                <div className="mb-2 flex gap-1 overflow-x-auto pb-1">
+                  {(["ALL", ...BUILDING_CATEGORIES.filter((c) => c !== "TRANSPORT")] as const).map((c) => (
+                    <button key={c} onClick={() => setCategory(c)} className={cx("whitespace-nowrap rounded-lg px-3 py-1 text-xs font-medium", category === c ? "bg-accent text-white" : "bg-white/5 text-slate-300 hover:bg-white/10")}>{c === "ALL" ? t("all") : t(`cat.${c}`)}</button>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {catalog.buildings.filter(TOOL_FILTER[tool]).filter((d) => tool !== "build" || category === "ALL" || d.category === category).map((d) => {
+                  const lock = lockReason(d);
+                  const poor = state.wallet.gold < d.price;
+                  return (
+                    <button key={d.id} data-testid={`catalog-${d.id}`} disabled={!!lock} onClick={() => { setMode({ kind: "place", defId: d.id, rotation: 0 }); setSelected(null); setTool(null); }}
+                      className={cx("relative w-32 shrink-0 rounded-xl p-2 text-left ring-1 transition", lock ? "cursor-not-allowed bg-white/[.02] opacity-55 ring-white/5" : "bg-white/5 ring-white/10 hover:bg-white/10 hover:ring-accent/50")}>
+                      <img src={`/assets/thumbs/${d.id}.png`} alt="" className="aspect-square w-full object-contain" draggable={false} />
+                      <div className="mt-1 line-clamp-2 h-8 text-xs font-medium leading-tight text-white">{loc(d.name)}</div>
+                      <div className={cx("mt-1 flex items-center gap-1 text-xs font-semibold", poor ? "text-rose-300" : "text-amber-300")}><Coins className="size-3" /> {fmt(d.price)} <span className="ml-auto font-normal text-slate-500">{d.footprintW}×{d.footprintD}</span></div>
+                      {lock && <div className="absolute inset-x-1 top-1 rounded-md bg-navy-950/90 px-1.5 py-1 text-[10px] leading-tight text-slate-300">🔒 {lock}</div>}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ───── Construction toolbar ───── */}
+      <nav className="hud-panel absolute bottom-2 left-1/2 z-10 flex max-w-[calc(100%-1rem)] -translate-x-1/2 gap-1 overflow-x-auto rounded-2xl p-1.5 sm:bottom-3">
+        <ToolBtn icon={<Building2 />} label={t("build")} active={tool === "build"} onClick={() => setTool(tool === "build" ? null : "build")} />
+        <ToolBtn icon={<Construction />} label={t("roads")} active={mode.kind === "road"} onClick={() => { setTool(null); setSelected(null); setMode(mode.kind === "road" ? { kind: "view" } : { kind: "road" }); }} />
+        <ToolBtn icon={<Trees />} label={t("decorations")} active={tool === "decor"} onClick={() => setTool(tool === "decor" ? null : "decor")} />
+        <ToolBtn icon={<Landmark />} label={t("infrastructure")} active={tool === "infra"} onClick={() => setTool(tool === "infra" ? null : "infra")} />
+        <ToolBtn icon={<Cpu />} label={t("techBuildings")} active={tool === "tech"} onClick={() => setTool(tool === "tech" ? null : "tech")} />
+        <ToolBtn icon={<Package />} label={t("inventory")} active={tool === "inventory"} onClick={() => setTool(tool === "inventory" ? null : "inventory")} />
+      </nav>
+
+      {/* ───── Modals ───── */}
+      <Modal open={panel === "tech"} onClose={() => setPanel(null)} wide="xl" title={t("techTree")}><TechPanel categories={catalog.techCategories} onChange={refresh} /></Modal>
+      <Modal open={panel === "missions"} onClose={() => setPanel(null)} wide title={t("missions")}>
+        <div className="space-y-5">
+          {next && (
+            <div className="rounded-xl bg-sky-500/10 p-3 ring-1 ring-sky-300/20">
+              <div className="text-sm font-semibold text-white">{t("nextLevel")}: {loc(next.name)}</div>
+              <div className="mt-1 flex flex-wrap gap-1.5 text-xs">
+                <Badge tone={city.population >= next.requires.population ? "green" : "slate"}>{t("population")} {fmt(city.population)}/{fmt(next.requires.population)}</Badge>
+                <Badge>{t("correctAnswers")} ≥ {next.requires.correctAnswers}</Badge><Badge>{t("buildings")} ≥ {next.requires.buildings}</Badge><Badge>{t("technologies")} ≥ {next.requires.techs}</Badge>
+                {next.requires.mustHave.map((alts) => <Badge key={alts.join()} tone={alts.some((a) => city.buildings.some((b) => b.definitionId === a)) ? "green" : "amber"}>{alts.map((a) => loc(byId.get(a)?.name)).join(" / ")}</Badge>)}
+              </div>
+            </div>
+          )}
+          {(["DAILY", "SPECIAL"] as const).map((type) => (
+            <div key={type}>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{type === "DAILY" ? t("daily") : t("special")}</h3>
+              <div className="space-y-2">
+                {state.missions.filter((m) => m.type === type).map((m) => (
+                  <div key={m.id} className={cx("rounded-xl p-3 ring-1", m.completed ? "bg-emerald-500/10 ring-emerald-400/20" : "bg-white/[.03] ring-white/10")}>
+                    <div className="flex items-center justify-between gap-2"><span className="font-medium text-white">{m.completed ? "✅ " : ""}{loc(m.title)}</span><Badge tone="amber"><Coins className="size-3" /> {m.reward}</Badge></div>
+                    <div className="mt-0.5 text-xs text-slate-400">{loc(m.description)}</div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-emerald-400" style={{ width: `${(m.progress / m.target) * 100}%` }} /></div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">{t("achievements")}</h3>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {catalog.achievements.map((a) => {
+                const got = state.achievements.some((x) => x.id === a.id);
+                return <div key={a.id} className={cx("rounded-xl p-2.5 text-center ring-1", got ? "bg-amber-400/10 ring-amber-300/30" : "bg-white/[.03] opacity-50 ring-white/5")} title={loc(a.description)}><div className="text-2xl">{a.icon}</div><div className="mt-1 text-xs font-medium text-white">{loc(a.title)}</div></div>;
+              })}
+            </div>
+          </div>
+        </div>
+      </Modal>
+      <Modal open={panel === "leaderboard"} onClose={() => setPanel(null)} title={t("leaderboard")}><StudentLeaderboard /></Modal>
+      <Modal open={panel === "menu"} onClose={() => setPanel(null)} title={t("menu")}>
+        <div className="space-y-5">
+          <div className="flex items-center gap-3"><AvatarImg avatar={state.profile.avatar} className="size-14" /><div><div className="font-semibold text-white">{state.profile.fullName}</div><div className="text-sm text-slate-400">{state.profile.className}</div></div></div>
+          <div className="space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("language")}</div><LanguageSwitcher /></div>
+          <div className="space-y-1.5"><div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-slate-400"><Settings className="size-3.5" /> {t("graphics")}</div>
+            <Select value={quality} onChange={(e) => setQuality(e.target.value as "low" | "high")}><option value="high">{t("high")}</option><option value="low">{t("low")}</option></Select></div>
+          <Button variant="secondary" className="w-full sm:hidden" onClick={() => setPanel("leaderboard")}><Trophy className="size-4" /> {t("leaderboard")}</Button>
+          <Button variant="danger" className="w-full" onClick={logout}><LogOut className="size-4" /> {t("logout")}</Button>
+        </div>
+      </Modal>
+      <ConfirmDialog open={!!territory} onClose={() => setTerritory(null)} title={t("unlockTerritory")} message={territory ? t("unlockFor", { cost: fmt(territory.cost) }) : ""}
+        onConfirm={async () => { await mutate(() => api(`/play/city/territories/${territory!.id}/unlock`, { method: "POST" })); }} />
+      <ConfirmDialog open={demolish} onClose={() => setDemolish(false)} danger title={t("demolish")}
+        message={sel && selDef ? t("demolishConfirm", { refund: fmt(demolishRefund(selDef.price, sel.level, state.economy.demolishRefundPercent)), percent: state.economy.demolishRefundPercent }) : ""}
+        onConfirm={async () => { if (await mutate(() => api(`/play/city/buildings/${selected}`, { method: "DELETE" }))) setSelected(null); }} />
+    </div>
+  );
+}
+
+function HudBtn({ icon, label, onClick, active, dot, className }: { icon: React.ReactElement; label: string; onClick: () => void; active?: boolean; dot?: boolean; className?: string }) {
+  return (
+    <button onClick={onClick} title={label} aria-label={label} className={cx("relative flex size-9 items-center sm:size-10 justify-center rounded-xl transition [&>svg]:size-5", active ? "bg-accent/25 text-white" : "text-slate-300 hover:bg-white/10 hover:text-white", className)}>
+      {icon}{dot && <span className="absolute right-1.5 top-1.5 size-2.5 animate-pulse rounded-full bg-rose-400 ring-2 ring-navy-900" />}
+    </button>
+  );
+}
+function ToolBtn({ icon, label, onClick, active }: { icon: React.ReactElement; label: string; onClick: () => void; active?: boolean }) {
+  return (
+    <button onClick={onClick} title={label} aria-label={label} className={cx("flex min-w-11 flex-col items-center gap-0.5 rounded-xl px-2 py-2 text-[11px] font-medium transition sm:min-w-16 sm:px-2.5 sm:py-1.5 [&>svg]:size-5", active ? "bg-accent text-white" : "text-slate-300 hover:bg-white/10 hover:text-white")}>
+      {icon}<span className="hidden whitespace-nowrap sm:inline">{label}</span>
+    </button>
+  );
+}
+
+function Inventory({ city, byId, onPick }: { city: CityDTO; byId: Map<string, BuildingDefinitionDTO>; onPick: (id: string) => void }) {
+  const { t, loc } = useT();
+  const items = city.buildings.filter((b) => !ROAD_IDS.includes(b.definitionId));
+  if (!items.length) return <div className="p-3 text-sm text-slate-400">{t("noBuildingsOwned")}</div>;
+  return (
+    <div className="flex gap-2 overflow-x-auto pb-1">
+      {items.map((b) => (
+        <button key={b.id} onClick={() => onPick(b.id)} className="w-28 shrink-0 rounded-xl bg-white/5 p-2 text-left ring-1 ring-white/10 hover:bg-white/10">
+          <img src={`/assets/thumbs/${b.definitionId}.png`} alt="" className="aspect-square w-full object-contain" />
+          <div className="mt-1 truncate text-xs text-white">{loc(byId.get(b.definitionId)?.name)}</div>
+          <div className="text-[11px] text-violet-300">{t("level")} {b.level}</div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Lesson question when a lesson is running, otherwise self-paced practice questions. */
+function QuestionsPanel({ state, onState, onAnswered }: { state: GameState; onState: (f: (s: GameState) => GameState) => void; onAnswered: () => void }) {
+  const { t, err } = useT();
+  const [practice, setPractice] = useState<PublicQuestion | null | undefined>(undefined);
+  const [result, setResult] = useState<AnswerResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const lesson = state.lesson;
+  const loadPractice = useCallback(async () => { setResult(null); setPractice((await api<{ question: PublicQuestion | null }>("/play/practice")).question); }, []);
+  useEffect(() => { if (!lesson && practice === undefined) loadPractice().catch(() => setPractice(null)); }, [lesson, practice, loadPractice]);
+  const lessonKey = lesson ? `${lesson.lesson.id}:${lesson.lesson.round}` : "";
+  useEffect(() => { setResult(null); }, [lessonKey]);
+
+  const submit = async (q: PublicQuestion, answer: unknown, lessonId?: string) => {
+    setBusy(true);
+    try {
+      const r = await api<AnswerResult>("/play/answer", { body: { questionId: q.id, lessonId, answer } });
+      setResult(r);
+      onState((s) => ({ ...s, wallet: { ...s.wallet, gold: r.newBalance } }));
+      onAnswered();
+    } catch (e) { toast(err(e), "error"); } finally { setBusy(false); }
+  };
+
+  if (lesson) {
+    if (lesson.lesson.status === "PAUSED") return <p className="py-6 text-center text-slate-300">⏸ {t("lessonPaused")}</p>;
+    if (!lesson.question) return <p className="py-6 text-center text-slate-300">{t("waitForQuestion")}</p>;
+    if (lesson.answered && !result) return <p className="py-6 text-center text-slate-300">✅ {t("alreadyAnsweredRound")}</p>;
+    return <QuestionCard q={lesson.question} deadline={lesson.deadline} busy={busy} result={result} onSubmit={(a) => submit(lesson.question!, a, lesson.lesson.id)} />;
+  }
+  if (practice === undefined) return <PageLoader />;
+  if (practice === null) return <p className="py-6 text-center text-sm text-slate-300">{t("noMoreQuestions")}</p>;
+  return <QuestionCard q={practice} busy={busy} result={result} onSubmit={(a) => submit(practice, a)} onNext={loadPractice} />;
+}
+
+function TechPanel({ categories, onChange }: { categories: Record<string, Localized>; onChange: () => void }) {
+  const { err, loc } = useT();
+  const [data, setData] = useState<{ researchPoints: number; techs: TechNode[] } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  useEffect(() => { api<{ researchPoints: number; techs: TechNode[] }>("/play/tech").then(setData); }, []);
+  if (!data) return <PageLoader />;
+  return <TechTree techs={data.techs} researchPoints={data.researchPoints} categories={categories} busyId={busyId} onResearch={async (id) => {
+    setBusyId(id);
+    try { const r = await api<{ researchPoints: number; techs: TechNode[] }>(`/play/tech/${id}/research`, { method: "POST" }); setData(r); toast(`🔬 ${loc(r.techs.find((x) => x.id === id)?.name)}`, "gold"); onChange(); }
+    catch (e) { toast(err(e), "error"); } finally { setBusyId(null); }
+  }} />;
+}
+
+function StudentLeaderboard() {
+  const { t } = useT();
+  const [category, setCategory] = useState("EDUCATION");
+  const [period, setPeriod] = useState("all");
+  const [data, setData] = useState<Parameters<typeof LeaderboardTable>[0]["data"]>(null);
+  useEffect(() => { setData(null); api<typeof data>(`/play/leaderboard?category=${category}&period=${period}`).then(setData); }, [category, period]);
+  const cats = useMemo(() => LB_CATEGORIES, []);
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2">
+        <Select value={category} onChange={(e) => setCategory(e.target.value)}>{cats.map((c) => <option key={c} value={c}>{t(`lb.${c}`)}</option>)}</Select>
+        <Select value={period} onChange={(e) => setPeriod(e.target.value)}>{["all", "week"].map((p) => <option key={p} value={p}>{t(`p.${p}`)}</option>)}</Select>
+      </div>
+      <LeaderboardTable data={data} />
+    </div>
+  );
+}

@@ -1,0 +1,32 @@
+# Render Blueprint — one web service (API + website + Socket.IO) and one PostgreSQL database.
+# Render → New → Blueprint → choose this GitHub repository.
+databases:
+  - name: empire-db
+    plan: free
+    databaseName: empire
+    user: empire
+
+services:
+  - type: web
+    name: build-your-empire
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    # Free plan has no pre-deploy step: migrations and definition seeding run on start (both are idempotent).
+    startCommand: npm run db:migrate -w server && npm run db:seed -w server && npm run start -w server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: empire-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SEED_DEMO
+        value: "false"
+      - key: APP_TIMEZONE
+        value: Asia/Bishkek

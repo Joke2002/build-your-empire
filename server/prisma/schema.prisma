@@ -1,0 +1,446 @@
+// Build Your Empire — PostgreSQL schema (Prisma 7, driver adapter: @prisma/adapter-pg)
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  TEACHER
+  STUDENT
+}
+
+enum SessionStatus {
+  ACTIVE
+  ENDED
+}
+
+enum LessonStatus {
+  DRAFT
+  RUNNING
+  PAUSED
+  ENDED
+}
+
+enum LessonMode {
+  SAME
+  RANDOM
+  BY_DIFFICULTY
+}
+
+enum Subject {
+  MATH
+  LOGIC
+  ALGORITHMS
+  CS
+  PROGRAMMING
+  IT
+}
+
+enum Difficulty {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+}
+
+enum QuestionType {
+  MULTIPLE_CHOICE
+  TRUE_FALSE
+  NUMERIC
+  SHORT_TEXT
+  CODE_OUTPUT
+  FIND_ERROR
+  ORDERING
+  IMAGE
+}
+
+enum BuildingCategory {
+  RESIDENTIAL
+  EDUCATION
+  COMMERCIAL
+  INDUSTRIAL
+  PUBLIC
+  PARKS
+  TRANSPORT
+  FUTURISTIC
+}
+
+enum TransactionType {
+  STARTING_BALANCE
+  QUESTION_REWARD
+  STREAK_BONUS
+  MISSION_REWARD
+  PASSIVE_INCOME
+  PURCHASE
+  UPGRADE
+  REFUND
+  TERRITORY
+  TEACHER_ADJUSTMENT
+}
+
+enum MissionType {
+  DAILY
+  SPECIAL
+}
+
+model User {
+  id           String          @id @default(uuid())
+  role         Role
+  email        String?         @unique
+  passwordHash String
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  lastSeenAt   DateTime?
+  teacher      TeacherProfile?
+  student      StudentProfile?
+}
+
+model TeacherProfile {
+  id        String     @id @default(uuid())
+  userId    String     @unique
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName  String
+  language  String     @default("ky")
+  classes   Class[]
+  questions Question[]
+  quizzes   Quiz[]
+  createdAt DateTime   @default(now())
+}
+
+model StudentProfile {
+  id            String               @id @default(uuid())
+  userId        String               @unique
+  user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName      String
+  avatar        String
+  currentStreak Int                  @default(0)
+  bestStreak    Int                  @default(0)
+  createdAt     DateTime             @default(now())
+  membership    ClassMembership?
+  city          City?
+  wallet        Wallet?
+  answers       StudentAnswer[]
+  technologies  StudentTechnology[]
+  missions      StudentMission[]
+  achievements  StudentAchievement[]
+  transactions  GoldTransaction[]
+}
+
+model Class {
+  id                    String             @id @default(uuid())
+  teacherId             String
+  teacher               TeacherProfile     @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  name                  String
+  description           String             @default("")
+  accessCode            String             @unique
+  economy               Json               @default("{}")
+  allowTeacherCityEdits Boolean            @default(false)
+  joinOpen              Boolean            @default(true)
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  memberships           ClassMembership[]
+  sessions              ClassroomSession[]
+  lessons               Lesson[]
+  quizzes               Quiz[]
+
+  @@index([teacherId])
+}
+
+/// One student identity per class. A student who joins another class gets a new identity & city.
+model ClassMembership {
+  id             String         @id @default(uuid())
+  classId        String
+  class          Class          @relation(fields: [classId], references: [id], onDelete: Cascade)
+  studentId      String         @unique
+  student        StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  normalizedName String
+  joinedAt       DateTime       @default(now())
+
+  @@unique([classId, normalizedName])
+  @@index([classId])
+}
+
+model ClassroomSession {
+  id        String        @id @default(uuid())
+  classId   String
+  class     Class         @relation(fields: [classId], references: [id], onDelete: Cascade)
+  status    SessionStatus @default(ACTIVE)
+  startedAt DateTime      @default(now())
+  endedAt   DateTime?
+  lessons   Lesson[]
+
+  @@index([classId, status])
+}
+
+model Lesson {
+  id                 String            @id @default(uuid())
+  classId            String
+  class              Class             @relation(fields: [classId], references: [id], onDelete: Cascade)
+  sessionId          String?
+  session            ClassroomSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  quizId             String?
+  quiz               Quiz?             @relation(fields: [quizId], references: [id], onDelete: SetNull)
+  title              String
+  mode               LessonMode        @default(SAME)
+  difficulty         Difficulty?
+  status             LessonStatus      @default(DRAFT)
+  round              Int               @default(0)
+  currentQuestionId  String?
+  questionStartedAt  DateTime?
+  pausedAt           DateTime?
+  startedAt          DateTime?
+  endedAt            DateTime?
+  createdAt          DateTime          @default(now())
+  answers            StudentAnswer[]
+
+  @@index([classId, status])
+}
+
+model Question {
+  id            String           @id @default(uuid())
+  teacherId     String
+  teacher       TeacherProfile   @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  type          QuestionType
+  subject       Subject
+  difficulty    Difficulty
+  prompt        String
+  codeSnippet   String?
+  imageUrl      String?
+  explanation   String?
+  timeLimitSec  Int?
+  goldReward    Int?
+  /// Answer key for non-option types: {value,tolerance} | {accepted:[...]} | {line}
+  answerKey     Json             @default("{}")
+  archived      Boolean          @default(false)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  options       QuestionOption[]
+  quizQuestions QuizQuestion[]
+  answers       StudentAnswer[]
+
+  @@index([teacherId, subject, difficulty])
+}
+
+model QuestionOption {
+  id         String   @id @default(uuid())
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  text       String
+  isCorrect  Boolean  @default(false)
+  /// For ORDERING questions: the correct position. Otherwise display order.
+  position   Int      @default(0)
+
+  @@index([questionId])
+}
+
+model Quiz {
+  id        String         @id @default(uuid())
+  teacherId String
+  teacher   TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  classId   String?
+  class     Class?         @relation(fields: [classId], references: [id], onDelete: SetNull)
+  title     String
+  createdAt DateTime       @default(now())
+  questions QuizQuestion[]
+  lessons   Lesson[]
+
+  @@index([teacherId])
+}
+
+model QuizQuestion {
+  quizId     String
+  quiz       Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  position   Int
+
+  @@id([quizId, questionId])
+}
+
+model StudentAnswer {
+  id          String         @id @default(uuid())
+  studentId   String
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  questionId  String
+  question    Question       @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  lessonId    String?
+  lesson      Lesson?        @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  /// "lesson:<id>:<round>" or "practice" — one rewarded attempt per context (prevents double rewards).
+  contextKey  String
+  answer      Json
+  isCorrect   Boolean
+  goldAwarded Int            @default(0)
+  answeredAt  DateTime       @default(now())
+
+  @@unique([studentId, questionId, contextKey])
+  @@index([lessonId])
+  @@index([studentId, answeredAt])
+}
+
+model City {
+  id           String            @id @default(uuid())
+  studentId    String            @unique
+  student      StudentProfile    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  name         String
+  level        Int               @default(1)
+  lastIncomeAt DateTime          @default(now())
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  territories  Territory[]
+  buildings    StudentBuilding[]
+}
+
+model Territory {
+  id         String    @id @default(uuid())
+  cityId     String
+  city       City      @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  cx         Int
+  cz         Int
+  unlocked   Boolean   @default(false)
+  cost       Int
+  unlockedAt DateTime?
+
+  @@unique([cityId, cx, cz])
+}
+
+model BuildingDefinition {
+  id              String            @id
+  name            Json
+  description     Json
+  category        BuildingCategory
+  assetPath       String
+  price           Int
+  footprintW      Int
+  footprintD      Int
+  minCityLevel    Int               @default(1)
+  requiredTech    String?
+  maxLevel        Int               @default(3)
+  incomePerHour   Int               @default(0)
+  population      Int               @default(0)
+  researchPerHour Int               @default(0)
+  active          Boolean           @default(true)
+  createdAt       DateTime          @default(now())
+  instances       StudentBuilding[]
+}
+
+model StudentBuilding {
+  id           String             @id @default(uuid())
+  cityId       String
+  city         City               @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  definitionId String
+  definition   BuildingDefinition @relation(fields: [definitionId], references: [id])
+  x            Int
+  z            Int
+  rotation     Int                @default(0)
+  level        Int                @default(1)
+  placedAt     DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  transactions GoldTransaction[]
+
+  @@index([cityId])
+}
+
+model Wallet {
+  id             String         @id @default(uuid())
+  studentId      String         @unique
+  student        StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  gold           Int            @default(0)
+  researchPoints Int            @default(0)
+  totalEarned    Int            @default(0)
+  updatedAt      DateTime       @updatedAt
+}
+
+model GoldTransaction {
+  id             String           @id @default(uuid())
+  studentId      String
+  student        StudentProfile   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  amount         Int
+  type           TransactionType
+  reason         String
+  questionId     String?
+  buildingId     String?
+  building       StudentBuilding? @relation(fields: [buildingId], references: [id], onDelete: SetNull)
+  definitionId   String?
+  /// Client-supplied key for purchases — makes retries safe (no duplicate purchases).
+  idempotencyKey String?          @unique
+  balanceAfter   Int
+  createdAt      DateTime         @default(now())
+
+  @@index([studentId, createdAt])
+}
+
+model TechnologyDefinition {
+  id            String              @id
+  category      String
+  tier          Int
+  name          Json
+  description   Json
+  researchCost  Int
+  knowledge     Json
+  prerequisites String[]
+  col           Int
+  row           Int
+  unlocks       StudentTechnology[]
+}
+
+model StudentTechnology {
+  id         String               @id @default(uuid())
+  studentId  String
+  student    StudentProfile       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  techId     String
+  tech       TechnologyDefinition @relation(fields: [techId], references: [id])
+  unlockedAt DateTime             @default(now())
+
+  @@unique([studentId, techId])
+}
+
+model Mission {
+  id          String           @id
+  type        MissionType
+  title       Json
+  description Json
+  goal        Json
+  reward      Int?
+  active      Boolean          @default(true)
+  progress    StudentMission[]
+}
+
+model StudentMission {
+  id          String         @id @default(uuid())
+  studentId   String
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  missionId   String
+  mission     Mission        @relation(fields: [missionId], references: [id])
+  /// "YYYY-MM-DD" for daily missions, "once" for special missions.
+  periodKey   String
+  progress    Int            @default(0)
+  completedAt DateTime?
+  rewarded    Int            @default(0)
+
+  @@unique([studentId, missionId, periodKey])
+}
+
+model Achievement {
+  id          String               @id
+  icon        String
+  title       Json
+  description Json
+  holders     StudentAchievement[]
+}
+
+model StudentAchievement {
+  id            String         @id @default(uuid())
+  studentId     String
+  student       StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  achievementId String
+  achievement   Achievement    @relation(fields: [achievementId], references: [id])
+  unlockedAt    DateTime       @default(now())
+
+  @@unique([studentId, achievementId])
+}

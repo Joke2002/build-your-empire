@@ -1,0 +1,301 @@
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
+import { MapControls, Sky } from "@react-three/drei";
+import * as THREE from "three";
+import type { MapControls as MapControlsImpl } from "three-stdlib";
+import { CHUNK_SIZE, GRID_SIZE, ROAD_IDS, TILE, buildingRect, footprintFor, validatePlacement, type BuildingDefinitionDTO, type CityDTO, type TerritoryDTO } from "@empire/shared";
+import { Buildings, GhostModel } from "./Buildings";
+import { HALF, anchorFromPointer, tileFromWorld } from "./grid";
+import { Roads } from "./Roads";
+import { Pedestrians, Traffic } from "./Traffic";
+
+export type CityMode =
+  | { kind: "view" }
+  | { kind: "place"; defId: string; rotation: number }
+  | { kind: "road" }
+  | { kind: "move"; buildingId: string; rotation: number };
+
+export interface CitySceneProps {
+  city: CityDTO;
+  defs: Map<string, BuildingDefinitionDTO>;
+  quality: "low" | "high";
+  mode?: CityMode;
+  readOnly?: boolean;
+  selectedId?: string | null;
+  onSelect?: (id: string | null) => void;
+  onPlace?: (x: number, z: number, rotation: number) => void;
+  onMove?: (id: string, x: number, z: number, rotation: number) => void;
+  onRoads?: (tiles: { x: number; z: number }[]) => void;
+  onTerritory?: (t: TerritoryDTO) => void;
+  labels?: { unlockFor: (cost: number) => string };
+}
+
+const SIZE = GRID_SIZE * TILE;
+
+function CameraBounds({ controls }: { controls: React.RefObject<MapControlsImpl | null> }) {
+  useEffect(() => {
+    const c = controls.current;
+    if (!c) return;
+    const clamp = () => {
+      const t = c.target;
+      const lim = HALF + 6;
+      const cx = THREE.MathUtils.clamp(t.x, -lim, lim), cz = THREE.MathUtils.clamp(t.z, -lim, lim);
+      if (cx !== t.x || cz !== t.z) {
+        const dx = cx - t.x, dz = cz - t.z;
+        t.set(cx, 0, cz);
+        c.object.position.x += dx; c.object.position.z += dz;
+      }
+    };
+    c.addEventListener("change", clamp);
+    return () => c.removeEventListener("change", clamp);
+  }, [controls]);
+  return null;
+}
+
+/** Ground, surrounding landscape and territory chunks (locked ones are greyed with a price tag). */
+function Terrain({ territories, onTerritory, readOnly, unlockLabel }: { territories: TerritoryDTO[]; onTerritory?: (t: TerritoryDTO) => void; readOnly?: boolean; unlockLabel?: (c: number) => string }) {
+  const csize = CHUNK_SIZE * TILE;
+  const trees = useMemo(() => {
+    const pts: [number, number, number][] = [];
+    let s = 7;
+    const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    while (pts.length < 260) {
+      const x = (r() - 0.5) * 260, z = (r() - 0.5) * 260;
+      if (Math.abs(x) < HALF + 3 && Math.abs(z) < HALF + 3) continue;
+      if (z > HALF + 10 && z < HALF + 26) continue; // river
+      pts.push([x, z, 0.7 + r() * 0.8]);
+    }
+    return pts;
+  }, []);
+  const trunkRef = useRef<THREE.InstancedMesh>(null);
+  const leafRef = useRef<THREE.InstancedMesh>(null);
+  useEffect(() => {
+    const m = new THREE.Matrix4();
+    trees.forEach(([x, z, s], i) => {
+      m.compose(new THREE.Vector3(x, 0.5 * s, z), new THREE.Quaternion(), new THREE.Vector3(s, s, s)); trunkRef.current?.setMatrixAt(i, m);
+      m.compose(new THREE.Vector3(x, 1.7 * s, z), new THREE.Quaternion(), new THREE.Vector3(s, s * 1.2, s)); leafRef.current?.setMatrixAt(i, m);
+    });
+    if (trunkRef.current) trunkRef.current.instanceMatrix.needsUpdate = true;
+    if (leafRef.current) leafRef.current.instanceMatrix.needsUpdate = true;
+  }, [trees]);
+
+  return (
+    <group>
+      <mesh rotation-x={-Math.PI / 2} position={[0, -0.05, 0]} receiveShadow>
+        <planeGeometry args={[600, 600]} />
+        <meshStandardMaterial color="#5f8f45" roughness={1} />
+      </mesh>
+      {/* river south of the city */}
+      <mesh rotation-x={-Math.PI / 2} position={[0, -0.02, HALF + 18]}>
+        <planeGeometry args={[600, 14]} />
+        <meshStandardMaterial color="#3d8fc6" roughness={0.1} metalness={0.3} />
+      </mesh>
+      <mesh rotation-x={-Math.PI / 2} position={[0, -0.03, HALF + 18]}>
+        <planeGeometry args={[600, 18]} />
+        <meshStandardMaterial color="#d9c89a" roughness={1} />
+      </mesh>
+      <instancedMesh ref={trunkRef} args={[undefined, undefined, trees.length]} castShadow>
+        <cylinderGeometry args={[0.12, 0.18, 1, 6]} />
+        <meshStandardMaterial color="#6b4a32" />
+      </instancedMesh>
+      <instancedMesh ref={leafRef} args={[undefined, undefined, trees.length]} castShadow>
+        <coneGeometry args={[0.9, 2.2, 7]} />
+        <meshStandardMaterial color="#3f7a35" flatShading />
+      </instancedMesh>
+      {territories.map((t) => {
+        const cx = t.cx * csize - HALF + csize / 2, cz = t.cz * csize - HALF + csize / 2;
+        return (
+          <group key={t.id}>
+            <mesh rotation-x={-Math.PI / 2} position={[cx, 0.005, cz]} receiveShadow
+              onClick={(e) => { if (!t.unlocked && onTerritory && !readOnly) { e.stopPropagation(); onTerritory(t); } }}>
+              <planeGeometry args={[csize - 0.15, csize - 0.15]} />
+              <meshStandardMaterial color={t.unlocked ? "#7fb35a" : "#7d8a72"} roughness={1} />
+            </mesh>
+            {!t.unlocked && <PriceTag position={[cx, 2.2, cz]} text={`🔒 ${unlockLabel ? unlockLabel(t.cost) : t.cost}`} onClick={() => !readOnly && onTerritory?.(t)} />}
+          </group>
+        );
+      })}
+      {/* city border kerb */}
+      <mesh position={[0, 0.03, 0]} rotation-x={-Math.PI / 2}>
+        <ringGeometry args={[HALF * Math.SQRT2, HALF * Math.SQRT2 + 0.6, 4, 1, Math.PI / 4]} />
+        <meshStandardMaterial color="#cfc8b8" />
+      </mesh>
+    </group>
+  );
+}
+
+/** Price tag rendered as a canvas-texture sprite (no DOM overlay, scales with the scene). */
+function PriceTag({ position, text, onClick }: { position: [number, number, number]; text: string; onClick: () => void }) {
+  const tex = useMemo(() => {
+    const c = document.createElement("canvas");
+    const ctx = c.getContext("2d")!;
+    const font = "600 44px Inter, system-ui, sans-serif";
+    ctx.font = font;
+    const w = Math.ceil(ctx.measureText(text).width) + 64;
+    c.width = w; c.height = 88;
+    ctx.font = font;
+    ctx.fillStyle = "rgba(11,21,48,0.88)";
+    ctx.beginPath(); ctx.roundRect(2, 2, w - 4, 84, 42); ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.22)"; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = "#fde68a"; ctx.textBaseline = "middle"; ctx.fillText(text, 32, 46);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return { t, aspect: w / 88 };
+  }, [text]);
+  return (
+    <sprite position={position} scale={[1.25 * tex.aspect, 1.25, 1]} onClick={(e) => { e.stopPropagation(); onClick(); }}>
+      <spriteMaterial map={tex.t} transparent depthWrite={false} />
+    </sprite>
+  );
+}
+
+function GridOverlay({ territories }: { territories: TerritoryDTO[] }) {
+  const geo = useMemo(() => {
+    const pts: number[] = [];
+    for (const t of territories.filter((x) => x.unlocked)) {
+      const x0 = t.cx * CHUNK_SIZE * TILE - HALF, z0 = t.cz * CHUNK_SIZE * TILE - HALF, len = CHUNK_SIZE * TILE;
+      for (let i = 0; i <= CHUNK_SIZE; i++) {
+        pts.push(x0 + i * TILE, 0.07, z0, x0 + i * TILE, 0.07, z0 + len);
+        pts.push(x0, 0.07, z0 + i * TILE, x0 + len, 0.07, z0 + i * TILE);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    return g;
+  }, [territories]);
+  return <lineSegments geometry={geo}><lineBasicMaterial color="#ffffff" transparent opacity={0.22} /></lineSegments>;
+}
+
+function Interaction(props: CitySceneProps & { controls: React.RefObject<MapControlsImpl | null> }) {
+  const { city, defs, mode = { kind: "view" }, onPlace, onMove, onRoads, onSelect, controls, readOnly } = props;
+  const [hover, setHover] = useState<THREE.Vector3 | null>(null);
+  const [painting, setPainting] = useState<{ x: number; z: number }[] | null>(null);
+  const down = useRef<{ x: number; y: number } | null>(null);
+  const { gl } = useThree();
+
+  const unlocked = useMemo(() => city.territories.filter((t) => t.unlocked).map((t) => ({ cx: t.cx, cz: t.cz })), [city.territories]);
+  const others = useMemo(() => city.buildings.map((b) => {
+    const d = defs.get(b.definitionId);
+    return { id: b.id, rect: d ? buildingRect(b, d) : { x: b.x, z: b.z, w: 1, d: 1 } };
+  }), [city.buildings, defs]);
+
+  const activeDef = mode.kind === "place" ? defs.get(mode.defId) : mode.kind === "move" ? defs.get(city.buildings.find((b) => b.id === mode.buildingId)?.definitionId ?? "") : undefined;
+  const rotation = mode.kind === "place" || mode.kind === "move" ? mode.rotation : 0;
+  const anchor = hover && activeDef ? (() => { const [w, d] = footprintFor(activeDef.footprintW, activeDef.footprintD, rotation); return anchorFromPointer(hover, w, d); })() : null;
+  const valid = anchor && activeDef ? validatePlacement(buildingRect({ ...anchor, rotation }, activeDef), others, unlocked, mode.kind === "move" ? mode.buildingId : undefined) === null : false;
+
+  useEffect(() => { gl.domElement.style.cursor = mode.kind === "view" ? "" : "crosshair"; }, [mode.kind, gl]);
+
+  const roadValid = (t: { x: number; z: number }) => validatePlacement({ x: t.x, z: t.z, w: 1, d: 1 }, others, unlocked) === null;
+
+  const onDown = (e: ThreeEvent<PointerEvent>) => {
+    down.current = { x: e.clientX, y: e.clientY };
+    if (mode.kind === "road" && !readOnly && (e.pointerType === "touch" || e.button === 0)) {
+      if (controls.current) controls.current.enabled = false;
+      const t = tileFromWorld(e.point);
+      setPainting(roadValid(t) ? [t] : []);
+    }
+  };
+  const onMoveEvt = (e: ThreeEvent<PointerEvent>) => {
+    setHover(e.point.clone());
+    if (painting) {
+      const t = tileFromWorld(e.point);
+      if (!painting.some((p) => p.x === t.x && p.z === t.z) && roadValid(t)) setPainting([...painting, t]);
+    }
+  };
+  const onUp = (e: ThreeEvent<PointerEvent>) => {
+    const moved = down.current ? Math.hypot(e.clientX - down.current.x, e.clientY - down.current.y) : 0;
+    down.current = null;
+    if (painting) {
+      if (controls.current) controls.current.enabled = true;
+      if (painting.length) onRoads?.(painting);
+      setPainting(null);
+      return;
+    }
+    if (moved > 6) return; // camera drag, not a click
+    if (mode.kind === "place" && anchor && valid) onPlace?.(anchor.x, anchor.z, rotation);
+    else if (mode.kind === "move" && anchor && valid) onMove?.(mode.buildingId, anchor.x, anchor.z, rotation);
+    else if (mode.kind === "view") onSelect?.(null);
+  };
+
+  return (
+    <group>
+      <mesh rotation-x={-Math.PI / 2} position={[0, 0.01, 0]} onPointerDown={onDown} onPointerMove={onMoveEvt} onPointerUp={onUp} onPointerLeave={() => setHover(null)}>
+        <planeGeometry args={[SIZE + 40, SIZE + 40]} />
+        <meshBasicMaterial visible={false} />
+      </mesh>
+      {mode.kind !== "view" && <GridOverlay territories={city.territories} />}
+      {activeDef && anchor && (
+        <Suspense fallback={null}>
+          <GhostModel def={activeDef} x={anchor.x} z={anchor.z} rotation={rotation} valid={valid} />
+        </Suspense>
+      )}
+      {mode.kind === "road" && hover && !painting && (() => { const t = tileFromWorld(hover); return (
+        <mesh position={[(t.x + 0.5) * TILE - HALF, 0.09, (t.z + 0.5) * TILE - HALF]} rotation-x={-Math.PI / 2}>
+          <planeGeometry args={[TILE, TILE]} /><meshBasicMaterial color={roadValid(t) ? "#34d399" : "#f43f5e"} transparent opacity={0.5} />
+        </mesh>); })()}
+      {painting && painting.length > 0 && <Roads tiles={painting} />}
+    </group>
+  );
+}
+
+export function CityScene(props: CitySceneProps) {
+  const { city, defs, quality, selectedId, onSelect, mode = { kind: "view" } } = props;
+  const controls = useRef<MapControlsImpl | null>(null);
+  const roadTiles = useMemo(() => city.buildings.filter((b) => ROAD_IDS.includes(b.definitionId)).map((b) => ({ x: b.x, z: b.z })), [city.buildings]);
+  const high = quality === "high";
+  const hiddenId = mode.kind === "move" ? mode.buildingId : null;
+
+  return (
+    <Canvas
+      shadows={high ? "soft" : false}
+      dpr={high ? [1, 2] : [0.75, 1.25]}
+      gl={{ antialias: high, powerPreference: "high-performance", preserveDrawingBuffer: false }}
+      camera={{ position: [16, 26, 30], fov: 42, near: 0.5, far: 900 }}
+      frameloop="always"
+      onPointerMissed={() => mode.kind === "view" && onSelect?.(null)}
+      style={{ touchAction: "none" }}
+    >
+      <color attach="background" args={["#a9d3f2"]} />
+      <fog attach="fog" args={["#c4e0f5", 140, 380]} />
+      <Sky distance={4500} sunPosition={[80, 60, 40]} turbidity={6} rayleigh={1.2} mieCoefficient={0.004} />
+      <hemisphereLight args={["#e8f2ff", "#5f7f4a", 0.85]} />
+      <directionalLight
+        position={[60, 85, 40]}
+        intensity={2.1}
+        color="#fff4e0"
+        castShadow={high}
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-70}
+        shadow-camera-right={70}
+        shadow-camera-top={70}
+        shadow-camera-bottom={-70}
+        shadow-camera-far={260}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.04}
+      />
+      <MapControls
+        ref={controls}
+        makeDefault
+        target={[0, 0, -1]}
+        enableDamping
+        dampingFactor={0.12}
+        minDistance={10}
+        maxDistance={130}
+        minPolarAngle={0.3}
+        maxPolarAngle={1.25}
+        screenSpacePanning={false}
+      />
+      <CameraBounds controls={controls} />
+      <Terrain territories={city.territories} onTerritory={props.onTerritory} readOnly={props.readOnly} unlockLabel={props.labels?.unlockFor} />
+      <Roads tiles={roadTiles} />
+      <Buildings buildings={city.buildings} defs={defs} quality={quality} onSelect={mode.kind === "view" ? (id) => onSelect?.(id) : undefined} selectedId={selectedId} hiddenId={hiddenId} />
+      <Suspense fallback={null}>
+        <Traffic tiles={roadTiles} count={high ? 14 : 5} />
+        {high && <Pedestrians tiles={roadTiles} count={20} />}
+      </Suspense>
+      <Interaction {...props} controls={controls} />
+    </Canvas>
+  );
+}

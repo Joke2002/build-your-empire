@@ -1,0 +1,445 @@
+/**
+ * End-to-end API + Socket.IO tests against a real PostgreSQL database.
+ * Run with DATABASE_URL pointing at a migrated + seeded (definitions) database.
+ */
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { randomUUID } from "node:crypto";
+import request from "supertest";
+import { io as ioClient, type Socket } from "socket.io-client";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { EV } from "@empire/shared";
+import { createApp } from "../src/app.js";
+import { prisma } from "../src/db.js";
+import { closeRealtime, initRealtime } from "../src/realtime.js";
+import { gradeAnswer } from "../src/services/questions.js";
+
+const app = createApp();
+const server = http.createServer(app);
+let base = "";
+const run = randomUUID().slice(0, 8);
+const sockets: Socket[] = [];
+
+const api = () => request(server);
+const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+
+function connect(token: string): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const s = ioClient(base, { auth: { token }, transports: ["websocket"], forceNew: true });
+    sockets.push(s);
+    s.on("connect", () => resolve(s));
+    s.on("connect_error", reject);
+  });
+}
+function waitFor<T = unknown>(s: Socket, ev: string, pred: (p: T) => boolean = () => true, ms = 5000): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`timeout waiting for ${ev}`)), ms);
+    const h = (p: T) => { if (pred(p)) { clearTimeout(t); s.off(ev, h); resolve(p); } };
+    s.on(ev, h);
+  });
+}
+
+/** Builds a correct answer from the DB answer key (the API never reveals it). */
+async function correctAnswerFor(questionId: string, publicOptions: { id: string }[]) {
+  const q = await prisma.question.findUniqueOrThrow({ where: { id: questionId }, include: { options: true } });
+  const key = q.answerKey as { value?: number; accepted?: string[]; line?: number };
+  let answer: unknown;
+  switch (q.type) {
+    case "MULTIPLE_CHOICE": case "TRUE_FALSE": case "IMAGE": answer = q.options.find((o) => o.isCorrect)!.id; break;
+    case "NUMERIC": answer = key.value; break;
+    case "SHORT_TEXT": case "CODE_OUTPUT": answer = key.accepted![0]; break;
+    case "FIND_ERROR": answer = key.line; break;
+    case "ORDERING": answer = [...q.options].sort((a, b) => a.position - b.position).map((o) => o.id); break;
+  }
+  expect(gradeAnswer(q, answer).correct).toBe(true);
+  expect(publicOptions.length).toBe(q.options.length);
+  return answer;
+}
+
+const state: Record<string, any> = {};
+
+beforeAll(async () => {
+  initRealtime(server);
+  await new Promise<void>((r) => server.listen(0, r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  sockets.forEach((s) => s.disconnect());
+  await closeRealtime();
+  await new Promise<void>((r) => server.close(() => r()));
+  await prisma.$disconnect();
+});
+
+describe("1–3 Teacher: registration, login, classroom, code", () => {
+  it("registers and logs in a teacher", async () => {
+    const email = `t-${run}@test.dev`;
+    const reg = await api().post("/api/auth/teacher/register").send({ email, password: "Secret123!", fullName: "Test Teacher" });
+    expect(reg.status).toBe(201);
+    const bad = await api().post("/api/auth/teacher/login").send({ email, password: "wrong-pass" });
+    expect(bad.status).toBe(401);
+    const login = await api().post("/api/auth/teacher/login").send({ email, password: "Secret123!" });
+    expect(login.status).toBe(200);
+    state.teacher = login.body.token;
+    const dup = await api().post("/api/auth/teacher/register").send({ email, password: "Secret123!", fullName: "XY" });
+    expect(dup.status).toBe(409);
+  });
+
+  it("rejects unauthenticated and wrongly-authenticated requests", async () => {
+    expect((await api().get("/api/teacher/classes")).status).toBe(401);
+    expect((await api().get("/api/teacher/classes").set(auth("garbage"))).status).toBe(401);
+  });
+
+  it("creates a class with a unique access code and QR", async () => {
+    const c = await api().post("/api/teacher/classes").set(auth(state.teacher)).send({ name: `Class ${run}` });
+    expect(c.status).toBe(201);
+    expect(c.body.accessCode).toMatch(/^[A-Z0-9]{6}$/);
+    state.classId = c.body.id;
+    state.code = c.body.accessCode;
+    const qr = await api().get(`/api/teacher/classes/${state.classId}/qr`).set(auth(state.teacher));
+    expect(qr.body.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(qr.body.url).toContain(state.code);
+    const sess = await api().post(`/api/teacher/classes/${state.classId}/sessions/start`).set(auth(state.teacher));
+    expect(sess.status).toBe(201);
+  });
+
+  it("creates questions of every type for this teacher", async () => {
+    const qs = [
+      { type: "MULTIPLE_CHOICE", subject: "MATH", difficulty: "BEGINNER", prompt: "2 + 2 = ?", options: [{ text: "4", isCorrect: true }, { text: "5" }, { text: "3" }] },
+      { type: "NUMERIC", subject: "MATH", difficulty: "INTERMEDIATE", prompt: "3 × 7 = ?", answerKey: { value: 21 } },
+      { type: "TRUE_FALSE", subject: "LOGIC", difficulty: "BEGINNER", prompt: "True is true", options: [{ text: "True", isCorrect: true }, { text: "False" }] },
+      { type: "SHORT_TEXT", subject: "CS", difficulty: "BEGINNER", prompt: "Binary of 2?", answerKey: { accepted: ["10"] } },
+      { type: "CODE_OUTPUT", subject: "PROGRAMMING", difficulty: "BEGINNER", prompt: "Output?", codeSnippet: "print(1+1)", answerKey: { accepted: ["2"] } },
+      { type: "FIND_ERROR", subject: "PROGRAMMING", difficulty: "INTERMEDIATE", prompt: "Error line?", codeSnippet: "a = 1\nb = = 2", answerKey: { line: 2 } },
+      { type: "ORDERING", subject: "ALGORITHMS", difficulty: "BEGINNER", prompt: "Order", options: [{ text: "one" }, { text: "two" }, { text: "three" }] },
+      { type: "IMAGE", subject: "IT", difficulty: "BEGINNER", prompt: "What is shown?", imageUrl: "/uploads/x.png", options: [{ text: "A router", isCorrect: true }, { text: "A cat" }] },
+    ];
+    state.questions = [];
+    for (const q of qs) {
+      const r = await api().post("/api/teacher/questions").set(auth(state.teacher)).send(q);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      state.questions.push(r.body.id);
+    }
+    const invalid = await api().post("/api/teacher/questions").set(auth(state.teacher)).send({ type: "MULTIPLE_CHOICE", subject: "MATH", difficulty: "BEGINNER", prompt: "no correct", options: [{ text: "a" }, { text: "b" }] });
+    expect(invalid.status).toBe(400);
+  });
+});
+
+describe("4–7 Student onboarding: join, avatar, starter house, personal city", () => {
+  it("previews the class by code", async () => {
+    const r = await api().get(`/api/auth/join/${state.code}`);
+    expect(r.status).toBe(200);
+    expect(r.body.className).toBe(`Class ${run}`);
+    expect((await api().get(`/api/auth/join/ZZZZZZ`)).status).toBe(404);
+  });
+
+  it("joins with avatar + starter house and gets an individual city", async () => {
+    const r = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "Aibek Test", pin: "4321", avatar: "engineer", starterHouse: "cozy_cottage" });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    state.s1 = r.body.token;
+    state.s1id = r.body.user.id;
+    const st = await api().get("/api/play/state").set(auth(state.s1));
+    expect(st.status).toBe(200);
+    expect(st.body.profile.avatar).toBe("engineer");
+    expect(st.body.wallet.gold).toBe(500);
+    expect(st.body.city.buildings.some((b: any) => b.definitionId === "cozy_cottage")).toBe(true);
+    expect(st.body.city.territories.filter((t: any) => t.unlocked)).toHaveLength(1);
+  });
+
+  it("prevents duplicate identities in the same class (case/space-insensitive)", async () => {
+    const r = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "  aibek   TEST ", pin: "1111", avatar: "explorer", starterHouse: "modern_house" });
+    expect(r.status).toBe(409);
+  });
+
+  it("second student gets a separate city", async () => {
+    const r = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "Aizada Test", pin: "9999", avatar: "scientist", starterHouse: "luxury_villa" });
+    expect(r.status).toBe(201);
+    state.s2 = r.body.token;
+    state.s2id = r.body.user.id;
+    const c1 = await prisma.city.findUniqueOrThrow({ where: { studentId: state.s1id } });
+    const c2 = await prisma.city.findUniqueOrThrow({ where: { studentId: state.s2id } });
+    expect(c1.id).not.toBe(c2.id);
+  });
+});
+
+describe("8–9 Lesson: real-time question, server validation, gold", () => {
+  it("runs a lesson; teacher dashboard receives live events; correct answers award gold once", async () => {
+    const teacherSock = await connect(state.teacher);
+    const ack: any = await teacherSock.emitWithAck(EV.WATCH_CLASS, state.classId);
+    expect(ack.ok).toBe(true);
+
+    const onlineEvt = waitFor<any>(teacherSock, EV.STUDENT_ONLINE, (p) => p.studentId === state.s1id);
+    const s1Sock = await connect(state.s1);
+    await onlineEvt;
+
+    const lesson = await api().post("/api/teacher/lessons").set(auth(state.teacher)).send({ classId: state.classId, title: "Live test", mode: "SAME" });
+    expect(lesson.status).toBe(201);
+    state.lessonId = lesson.body.id;
+
+    const published = waitFor<any>(s1Sock, EV.QUESTION_PUBLISHED, (p) => p.lessonId === state.lessonId);
+    await api().post(`/api/teacher/lessons/${state.lessonId}/start`).set(auth(state.teacher)).expect(200);
+    await published;
+
+    const view = await api().get("/api/play/lesson").set(auth(state.s1));
+    expect(view.body.question).toBeTruthy();
+    const raw = JSON.stringify(view.body);
+    expect(raw).not.toContain("isCorrect");
+    expect(raw).not.toContain("answerKey");
+    expect(raw).not.toContain("explanation");
+
+    const q = view.body.question;
+    const answer = await correctAnswerFor(q.id, q.options);
+    const goldEvt = waitFor<any>(teacherSock, EV.GOLD_AWARDED, (p) => p.studentId === state.s1id);
+    const cardEvt = waitFor<any>(teacherSock, EV.STUDENT_UPDATED, (p) => p.id === state.s1id);
+    const ansEvt = waitFor<any>(teacherSock, EV.ANSWER_SUBMITTED, (p) => p.studentId === state.s1id);
+
+    const res = await api().post("/api/play/answer").set(auth(state.s1)).send({ questionId: q.id, lessonId: state.lessonId, answer });
+    expect(res.status).toBe(200);
+    expect(res.body.correct).toBe(true);
+    expect(res.body.goldAwarded).toBe(10);
+    expect(res.body.newBalance).toBe(510);
+    await Promise.all([goldEvt, ansEvt]);
+    expect((await cardEvt).gold).toBe(510);
+
+    // Duplicate submission → no second reward.
+    const dup = await api().post("/api/play/answer").set(auth(state.s1)).send({ questionId: q.id, lessonId: state.lessonId, answer });
+    expect(dup.status).toBe(409);
+    expect((await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } })).gold).toBe(510);
+
+    // Wrong answer by student 2 → no gold.
+    const wrong = await api().post("/api/play/answer").set(auth(state.s2)).send({ questionId: q.id, lessonId: state.lessonId, answer: "definitely-wrong" });
+    expect(wrong.body.correct).toBe(false);
+    expect(wrong.body.goldAwarded).toBe(0);
+
+    // Answering a question that is not the current one is rejected.
+    const other = state.questions.find((id: string) => id !== q.id);
+    expect((await api().post("/api/play/answer").set(auth(state.s2)).send({ questionId: other, lessonId: state.lessonId, answer: 1 })).status).toBe(403);
+
+    const pausedEvt = waitFor(s1Sock, EV.LESSON_PAUSED);
+    await api().post(`/api/teacher/lessons/${state.lessonId}/pause`).set(auth(state.teacher)).expect(200);
+    await pausedEvt;
+    await api().post(`/api/teacher/lessons/${state.lessonId}/resume`).set(auth(state.teacher)).expect(200);
+    await api().post(`/api/teacher/lessons/${state.lessonId}/next`).set(auth(state.teacher)).expect(200);
+    const results = await api().get(`/api/teacher/lessons/${state.lessonId}`).set(auth(state.teacher));
+    expect(results.body.totals.answers).toBe(2);
+    await api().post(`/api/teacher/lessons/${state.lessonId}/end`).set(auth(state.teacher)).expect(200);
+  });
+
+  it("practice questions grade every question type on the server", async () => {
+    let correct = 0;
+    for (let i = 0; i < 8; i++) {
+      const p = await api().get("/api/play/practice").set(auth(state.s1));
+      if (!p.body.question) break;
+      const q = p.body.question;
+      const answer = await correctAnswerFor(q.id, q.options);
+      const r = await api().post("/api/play/answer").set(auth(state.s1)).send({ questionId: q.id, answer });
+      expect(r.status).toBe(200);
+      expect(r.body.correct).toBe(true);
+      correct++;
+    }
+    expect(correct).toBeGreaterThanOrEqual(7);
+    const s = await prisma.studentProfile.findUniqueOrThrow({ where: { id: state.s1id } });
+    expect(s.bestStreak).toBeGreaterThanOrEqual(5);
+    const bonus = await prisma.goldTransaction.count({ where: { studentId: state.s1id, type: "STREAK_BONUS" } });
+    expect(bonus).toBe(1);
+    const ach = await prisma.studentAchievement.findFirst({ where: { studentId: state.s1id, achievementId: "streak_5" } });
+    expect(ach).toBeTruthy();
+  });
+});
+
+describe("10–14 City: purchase, place, rotate, persist, refresh, re-login", () => {
+  it("purchases and places a building (server-validated, idempotent)", async () => {
+    const before = (await api().get("/api/play/state").set(auth(state.s1))).body.wallet.gold;
+    const key = randomUUID();
+    const body = { definitionId: "small_park", x: 20, z: 20, rotation: 0, idempotencyKey: key };
+    const r = await api().post("/api/play/city/buildings").set(auth(state.s1)).send(body);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.wallet.gold).toBe(before - 150);
+    // Retried request with the same key → no second charge, no second building.
+    const again = await api().post("/api/play/city/buildings").set(auth(state.s1)).send(body);
+    expect([201, 409]).toContain(again.status);
+    expect((await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } })).gold).toBe(before - 150);
+    expect(await prisma.studentBuilding.count({ where: { city: { studentId: state.s1id }, definitionId: "small_park" } })).toBe(1);
+    state.parkId = r.body.city.buildings.find((b: any) => b.definitionId === "small_park").id;
+    expect(await prisma.studentAchievement.findFirst({ where: { studentId: state.s1id, achievementId: "first_building" } })).toBeTruthy();
+  });
+
+  it("rejects overlapping, out-of-territory, locked, unaffordable and tech-locked placements", async () => {
+    const t = auth(state.s1);
+    expect((await api().post("/api/play/city/buildings").set(t).send({ definitionId: "small_park", x: 21, z: 21, rotation: 0 })).body.error).toBe("OVERLAP");
+    expect((await api().post("/api/play/city/buildings").set(t).send({ definitionId: "small_park", x: 2, z: 2, rotation: 0 })).body.error).toBe("LOCKED_TERRITORY");
+    expect((await api().post("/api/play/city/buildings").set(t).send({ definitionId: "small_park", x: 47, z: 20, rotation: 0 })).body.error).toBe("OUT_OF_BOUNDS");
+    expect((await api().post("/api/play/city/buildings").set(t).send({ definitionId: "university", x: 26, z: 26, rotation: 0 })).body.error).toBe("CITY_LEVEL_TOO_LOW");
+    await prisma.city.update({ where: { studentId: state.s1id }, data: { level: 2 } });
+    expect((await api().post("/api/play/city/buildings").set(t).send({ definitionId: "luxury_villa", x: 26, z: 26, rotation: 0 })).body.error).toBe("TECH_REQUIRED");
+    // Client cannot set its own gold: unknown fields are ignored and price comes from the DB.
+    const r = await api().post("/api/play/city/buildings").set(t).send({ definitionId: "grocery_store", x: 26, z: 26, rotation: 0, price: 1, gold: 999999 });
+    expect(r.status).toBe(201);
+    expect(r.body.wallet.gold).toBeLessThan(600);
+  });
+
+  it("moves and rotates; footprint collision respects rotation", async () => {
+    const r = await api().patch(`/api/play/city/buildings/${state.parkId}`).set(auth(state.s1)).send({ x: 17, z: 28, rotation: 1 });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const b = r.body.city.buildings.find((x: any) => x.id === state.parkId);
+    expect([b.x, b.z, b.rotation]).toEqual([17, 28, 1]);
+  });
+
+  it("roads, upgrade, demolish with the documented refund", async () => {
+    const t = auth(state.s1);
+    const roads = await api().post("/api/play/city/roads").set(t).send({ tiles: [{ x: 16, z: 18 }, { x: 17, z: 18 }, { x: 18, z: 18 }] });
+    expect(roads.status, JSON.stringify(roads.body)).toBe(201);
+    const shop = (await api().get("/api/play/state").set(t)).body.city.buildings.find((b: any) => b.definitionId === "grocery_store");
+    const g0 = (await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } })).gold;
+    const up = await api().post(`/api/play/city/buildings/${shop.id}/upgrade`).set(t);
+    expect(up.status, JSON.stringify(up.body)).toBe(200);
+    expect(up.body.wallet.gold).toBe(g0 - 150); // upgradeCost(250, 1) = 150
+    const del = await api().delete(`/api/play/city/buildings/${shop.id}`).set(t);
+    expect(del.body.refund).toBe(200); // 50% of (250 + 150)
+  });
+
+  it("persists across refresh and re-login (PIN)", async () => {
+    const before = (await api().get("/api/play/state").set(auth(state.s1))).body.city;
+    expect((await api().post("/api/auth/student/login").send({ code: state.code, fullName: "Aibek Test", pin: "0000" })).status).toBe(401);
+    const login = await api().post("/api/auth/student/login").send({ code: state.code.toLowerCase(), fullName: "aibek test", pin: "4321" });
+    expect(login.status).toBe(200);
+    state.s1 = login.body.token;
+    const after = (await api().get("/api/play/state").set(auth(state.s1))).body.city;
+    expect(after.buildings).toEqual(before.buildings);
+  });
+});
+
+describe("15 Teacher opens the student's actual saved city", () => {
+  it("returns the selected student's own buildings, gold, stats and technologies", async () => {
+    const cards = await api().get(`/api/teacher/students?classId=${state.classId}`).set(auth(state.teacher));
+    expect(cards.body.students).toHaveLength(2);
+    const card = cards.body.students.find((s: any) => s.id === state.s1id);
+    expect(card.fullName).toBe("Aibek Test");
+    expect(card.avatar).toBe("engineer");
+
+    const city = await api().get(`/api/teacher/students/${state.s1id}/city`).set(auth(state.teacher));
+    expect(city.status).toBe(200);
+    const dbBuildings = await prisma.studentBuilding.findMany({ where: { city: { studentId: state.s1id } } });
+    expect(city.body.city.buildings).toHaveLength(dbBuildings.length);
+    for (const b of dbBuildings) {
+      expect(city.body.city.buildings).toContainEqual({ id: b.id, definitionId: b.definitionId, x: b.x, z: b.z, rotation: b.rotation, level: b.level });
+    }
+    const w = await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } });
+    expect(city.body.wallet.gold).toBe(w.gold);
+    expect(city.body.education.correctAnswers).toBeGreaterThan(0);
+
+    const city2 = await api().get(`/api/teacher/students/${state.s2id}/city`).set(auth(state.teacher));
+    expect(city2.body.city.id).not.toBe(city.body.city.id);
+    expect(city2.body.city.buildings.some((b: any) => b.definitionId === "luxury_villa")).toBe(true);
+  });
+
+  it("teacher inspection is read-only unless enabled for the class", async () => {
+    const r = await api().delete(`/api/teacher/students/${state.s1id}/buildings/${state.parkId}`).set(auth(state.teacher));
+    expect(r.status).toBe(403);
+  });
+});
+
+describe("16 Isolation between students and teachers", () => {
+  it("a student cannot modify another student's city or use teacher APIs", async () => {
+    expect((await api().patch(`/api/play/city/buildings/${state.parkId}`).set(auth(state.s2)).send({ x: 30, z: 30, rotation: 0 })).status).toBe(404);
+    expect((await api().delete(`/api/play/city/buildings/${state.parkId}`).set(auth(state.s2))).status).toBe(404);
+    expect((await api().post(`/api/play/city/buildings/${state.parkId}/upgrade`).set(auth(state.s2))).status).toBe(404);
+    expect((await api().get(`/api/teacher/students/${state.s1id}/city`).set(auth(state.s2))).status).toBe(403);
+    expect(await prisma.studentBuilding.findUnique({ where: { id: state.parkId } })).toBeTruthy();
+  });
+
+  it("another teacher cannot see this teacher's class, students or cities", async () => {
+    const reg = await api().post("/api/auth/teacher/register").send({ email: `t2-${run}@test.dev`, password: "Secret123!", fullName: "Other" });
+    const t2 = reg.body.token;
+    expect((await api().get(`/api/teacher/classes/${state.classId}`).set(auth(t2))).status).toBe(404);
+    expect((await api().get(`/api/teacher/students/${state.s1id}/city`).set(auth(t2))).status).toBe(404);
+    expect((await api().get(`/api/teacher/students?classId=${state.classId}`).set(auth(t2))).status).toBe(404);
+    expect((await api().post(`/api/teacher/lessons/${state.lessonId}/start`).set(auth(t2))).status).toBe(404);
+    const sock = await connect(t2);
+    expect(((await sock.emitWithAck(EV.WATCH_CLASS, state.classId)) as any).ok).toBe(false);
+    expect(((await sock.emitWithAck(EV.WATCH_CITY, state.s1id)) as any).ok).toBe(false);
+  });
+});
+
+describe("17 Simultaneous students", () => {
+  it("handles many concurrent joins and answers without double rewards or lost updates", async () => {
+    const names = Array.from({ length: 8 }, (_, i) => `Parallel Student ${String.fromCharCode(65 + i)}`);
+    const joins = await Promise.all(names.map((fullName) => api().post("/api/auth/student/join").send({ code: state.code, fullName, pin: "1234", avatar: "explorer", starterHouse: "modern_house" })));
+    joins.forEach((j) => expect(j.status).toBe(201));
+
+    const lesson = await api().post("/api/teacher/lessons").set(auth(state.teacher)).send({ classId: state.classId, title: "Parallel", mode: "RANDOM" });
+    await api().post(`/api/teacher/lessons/${lesson.body.id}/start`).set(auth(state.teacher)).expect(200);
+
+    await Promise.all(joins.map(async (j) => {
+      const view = (await api().get("/api/play/lesson").set(auth(j.body.token))).body;
+      const answer = await correctAnswerFor(view.question.id, view.question.options);
+      // Each student fires the same answer 3× at once — only one may be rewarded.
+      const rs = await Promise.all([0, 1, 2].map(() => api().post("/api/play/answer").set(auth(j.body.token)).send({ questionId: view.question.id, lessonId: lesson.body.id, answer })));
+      expect(rs.filter((r) => r.status === 200)).toHaveLength(1);
+      expect(rs.filter((r) => r.status === 409)).toHaveLength(2);
+    }));
+    for (const j of joins) {
+      const rewards = await prisma.goldTransaction.count({ where: { studentId: j.body.user.id, type: "QUESTION_REWARD" } });
+      expect(rewards).toBe(1);
+    }
+    // Concurrent purchases from one account cannot overspend.
+    const tok = joins[0].body.token;
+    const rs = await Promise.all(Array.from({ length: 6 }, (_, i) => api().post("/api/play/city/buildings").set(auth(tok)).send({ definitionId: "grocery_store", x: 16 + i * 2, z: 26, rotation: 0 })));
+    const ok = rs.filter((r) => r.status === 201).length;
+    const w = await prisma.wallet.findUniqueOrThrow({ where: { studentId: joins[0].body.user.id } });
+    expect(w.gold).toBeGreaterThanOrEqual(0);
+    expect(ok).toBe(2); // 500 + reward ≥ 2×250 but < 3×250
+    await api().post(`/api/teacher/lessons/${lesson.body.id}/end`).set(auth(state.teacher)).expect(200);
+  });
+});
+
+describe("Economy & progression", () => {
+  it("passive income is computed on the server from elapsed time", async () => {
+    await prisma.city.update({ where: { studentId: state.s2id }, data: { lastIncomeAt: new Date(Date.now() - 2 * 3600_000) } });
+    const before = (await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s2id } })).gold;
+    const st = await api().get("/api/play/state").set(auth(state.s2));
+    // luxury villa (12/h) + 6 roads (0) for 2 h ≈ 24 gold
+    expect(st.body.wallet.gold - before).toBeGreaterThanOrEqual(23);
+    expect(await prisma.goldTransaction.count({ where: { studentId: state.s2id, type: "PASSIVE_INCOME" } })).toBe(1);
+  });
+
+  it("technology research needs knowledge AND research points", async () => {
+    const tree = await api().get("/api/play/tech").set(auth(state.s2));
+    expect(tree.body.techs.length).toBeGreaterThan(10);
+    const r = await api().post("/api/play/tech/robotics_1/research").set(auth(state.s2));
+    expect(r.status).toBe(403);
+    // Student 1 has answered MATH/LOGIC etc. correctly; give research points and try architecture_1 (needs 3 MATH correct).
+    await prisma.wallet.update({ where: { studentId: state.s1id }, data: { researchPoints: 1000 } });
+    const t1 = await api().get("/api/play/tech").set(auth(state.s1));
+    const arch = t1.body.techs.find((t: any) => t.id === "transport_1");
+    const res = await api().post("/api/play/tech/transport_1/research").set(auth(state.s1));
+    if (arch.knowledgeOk) {
+      expect(res.status).toBe(200);
+      expect(res.body.techs.find((t: any) => t.id === "transport_1").unlocked).toBe(true);
+    } else expect(res.status).toBe(403);
+  });
+
+  it("leaderboard defaults to educational performance, not gold", async () => {
+    const lb = await api().get(`/api/teacher/classes/${state.classId}/leaderboard`).set(auth(state.teacher));
+    expect(lb.body.category).toBe("EDUCATION");
+    expect(lb.body.rows[0].studentId).toBe(state.s1id);
+    for (const c of ["CORRECT", "GOLD_EARNED", "TECH", "CITY", "MISSIONS"]) {
+      expect((await api().get(`/api/teacher/classes/${state.classId}/leaderboard?category=${c}&period=week`).set(auth(state.teacher))).status).toBe(200);
+    }
+  });
+
+  it("teacher can change economy parameters", async () => {
+    const r = await api().patch(`/api/teacher/classes/${state.classId}`).set(auth(state.teacher)).send({ economy: { rewards: { BEGINNER: 15 }, demolishRefundPercent: 25 } });
+    expect(r.body.economy.rewards.BEGINNER).toBe(15);
+    expect(r.body.economy.rewards.EXPERT).toBe(50);
+    expect(r.body.economy.demolishRefundPercent).toBe(25);
+    const dash = await api().get("/api/teacher/dashboard").set(auth(state.teacher));
+    expect(dash.body.totalStudents).toBe(10);
+    const an = await api().get(`/api/teacher/classes/${state.classId}/stats`).set(auth(state.teacher));
+    expect(an.body.bySubject.length).toBeGreaterThan(0);
+  });
+
+  it("deleting a class needs the class name as confirmation", async () => {
+    expect((await api().delete(`/api/teacher/classes/${state.classId}`).set(auth(state.teacher)).send({ confirmName: "nope" })).status).toBe(400);
+  });
+});
