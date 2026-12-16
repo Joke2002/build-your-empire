@@ -8,6 +8,7 @@ import {
   type CityDTO, type Localized, type PublicQuestion, type TerritoryDTO,
 } from "@empire/shared";
 import { BuildingPanel } from "../../components/BuildingPanel";
+import { ChangePasswordButton } from "../../components/ChangePassword";
 import { QuestionCard } from "../../components/QuestionCard";
 import { TechTree, type TechNode } from "../../components/TechTree";
 import { AvatarImg, Badge, Button, ConfirmDialog, LanguageSwitcher, Modal, PageLoader, Select, cx, fmt, toast } from "../../components/ui";
@@ -300,6 +301,7 @@ export default function Game() {
           <div className="space-y-1.5"><div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-slate-400"><Settings className="size-3.5" /> {t("graphics")}</div>
             <Select value={quality} onChange={(e) => setQuality(e.target.value as "low" | "high")}><option value="high">{t("high")}</option><option value="low">{t("low")}</option></Select></div>
           <Button variant="secondary" className="w-full sm:hidden" onClick={() => setPanel("leaderboard")}><Trophy className="size-4" /> {t("leaderboard")}</Button>
+          <ChangePasswordButton className="w-full" />
           <Button variant="danger" className="w-full" onClick={logout}><LogOut className="size-4" /> {t("logout")}</Button>
         </div>
       </Modal>

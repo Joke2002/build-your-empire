@@ -85,6 +85,7 @@ export function StudentCard({ s, highlight }: { s: StudentCardDTO; highlight?: b
         <AvatarImg avatar={s.avatar} online={s.online} className="size-16" />
         <div className="min-w-0 flex-1">
           <div className="truncate font-semibold text-white">{s.fullName}</div>
+          {s.username && <div className="truncate font-mono text-xs text-slate-400">@{s.username}</div>}
           <div className="mt-0.5 flex items-center gap-2 text-xs">
             <span className={s.online ? "text-emerald-300" : "text-slate-500"}>{s.online ? t("online") : t("offline")}</span>
             <span className="text-slate-600">•</span>

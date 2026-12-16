@@ -17,7 +17,7 @@ const loginLimiter = rateLimit({
   limit: 12,
   standardHeaders: "draft-7",
   legacyHeaders: false,
-  keyGenerator: (req) => `${ipKeyGenerator(req.ip ?? "")}|${String(req.body?.email ?? "")}|${String(req.body?.code ?? "")}|${normalizeName(String(req.body?.fullName ?? ""))}`,
+  keyGenerator: (req) => `${ipKeyGenerator(req.ip ?? "")}|${String(req.body?.login ?? "")}|${String(req.body?.email ?? "")}|${String(req.body?.code ?? "")}|${normalizeName(String(req.body?.fullName ?? ""))}`,
   message: { error: "TOO_MANY_ATTEMPTS" },
 });
 const joinLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "TOO_MANY_REQUESTS" } });
@@ -25,7 +25,9 @@ const joinLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "d
 const email = z.string().trim().toLowerCase().email().max(200);
 const password = z.string().min(8).max(200);
 const fullName = z.string().trim().min(2).max(80).regex(/^[\p{L}\p{M}\s'.-]+$/u, "Name may only contain letters");
-const pin = z.string().regex(/^\d{4,6}$/, "PIN must be 4–6 digits");
+/** Student login: letters (any alphabet), digits, _ . - ; stored lower-case. */
+export const usernameSchema = z.string().trim().min(3).max(30).regex(/^[\p{L}\p{N}_.-]+$/u, "Login may contain letters, digits, _ . -").transform((u) => u.normalize("NFKC").toLocaleLowerCase());
+export const studentPassword = z.string().min(6, "Password must be at least 6 characters").max(100);
 const code = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{6}$/);
 
 // ───────────── Teacher ─────────────
@@ -64,7 +66,7 @@ authRouter.get("/join/:code", joinLimiter, ah(async (req, res) => {
 
 authRouter.post("/student/join", joinLimiter, ah(async (req, res) => {
   const body = parse(z.object({
-    code, fullName, pin,
+    code, fullName, username: usernameSchema, password: studentPassword,
     avatar: z.enum(AVATARS.map((a) => a.id) as [string, ...string[]]),
     starterHouse: z.enum(STARTER_HOUSE_IDS as unknown as [string, ...string[]]),
     cityName: z.string().trim().min(2).max(40).optional(),
@@ -75,7 +77,8 @@ authRouter.post("/student/join", joinLimiter, ah(async (req, res) => {
   const normalized = normalizeName(body.fullName);
   try {
     const result = await transaction(async (tx) => {
-      const user = await tx.user.create({ data: { role: "STUDENT", passwordHash: await hashSecret(body.pin), lastSeenAt: new Date() } });
+      if (await tx.user.findUnique({ where: { username: body.username }, select: { id: true } })) throw conflict("USERNAME_TAKEN", "This login is already taken");
+      const user = await tx.user.create({ data: { role: "STUDENT", username: body.username, passwordHash: await hashSecret(body.password), lastSeenAt: new Date() } });
       const student = await tx.studentProfile.create({ data: { userId: user.id, fullName: body.fullName.replace(/\s+/g, " "), avatar: body.avatar } });
       await tx.classMembership.create({ data: { classId: cls.id, studentId: student.id, normalizedName: normalized } });
       await createCityForStudent(tx, student.id, body.cityName ?? `${body.fullName.split(" ")[0]}`, body.starterHouse, mergeEconomy(cls.economy));
@@ -85,16 +88,45 @@ authRouter.post("/student/join", joinLimiter, ah(async (req, res) => {
     emitTo(rooms.classTeachers(cls.id), EV.STUDENT_JOINED, card);
     res.status(201).json({
       token: signToken({ sub: result.user.id, role: "STUDENT", pid: result.student.id }),
-      user: { role: "STUDENT", id: result.student.id, fullName: result.student.fullName, avatar: result.student.avatar, classId: cls.id, className: cls.name },
+      user: { role: "STUDENT", id: result.student.id, fullName: result.student.fullName, avatar: result.student.avatar, classId: cls.id, className: cls.name, username: body.username },
     });
   } catch (e) {
-    // Unique (classId, normalizedName) prevents duplicate identities in a class.
-    if (isUniqueViolation(e)) throw conflict("NAME_TAKEN", "A student with this name already exists in this class. Use “I already have a city” to log in.");
+    if (e instanceof HttpError) throw e;
+    // Unique (classId, normalizedName) prevents duplicate identities in a class; unique username too.
+    if (isUniqueViolation(e)) {
+      const target = String((e as { meta?: { target?: unknown } }).meta?.target ?? "");
+      if (target.includes("username")) throw conflict("USERNAME_TAKEN", "This login is already taken");
+      throw conflict("NAME_TAKEN", "A student with this name already exists in this class.");
+    }
     throw e;
   }
 }));
 
-/** Return login: class code + full name + personal PIN. */
+/**
+ * Unified login for returning users: teachers with email, students with their login.
+ * The same error is returned for an unknown login and a wrong password.
+ */
+authRouter.post("/login", loginLimiter, ah(async (req, res) => {
+  const body = parse(z.object({ login: z.string().trim().min(1).max(200), password: z.string().min(1).max(200) }), req.body);
+  const login = body.login.normalize("NFKC").toLocaleLowerCase();
+  const user = await prisma.user.findFirst({
+    where: login.includes("@") ? { email: login } : { username: login },
+    include: { teacher: true, student: { include: { membership: { include: { class: { select: { id: true, name: true } } } } } } },
+  });
+  if (!user || !(await verifySecret(body.password, user.passwordHash))) throw new HttpError(401, "INVALID_CREDENTIALS");
+  await prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: new Date() } });
+  if (user.role === "TEACHER" && user.teacher) {
+    return res.json({ token: signToken({ sub: user.id, role: "TEACHER", pid: user.teacher.id }), user: { role: "TEACHER", id: user.teacher.id, fullName: user.teacher.fullName, email: user.email, language: user.teacher.language } });
+  }
+  const s = user.student;
+  if (!s?.membership) throw new HttpError(401, "INVALID_CREDENTIALS");
+  res.json({
+    token: signToken({ sub: user.id, role: "STUDENT", pid: s.id }),
+    user: { role: "STUDENT", id: s.id, fullName: s.fullName, avatar: s.avatar, classId: s.membership.class.id, className: s.membership.class.name, username: user.username },
+  });
+}));
+
+/** Legacy return login (accounts created before logins existed): class code + full name + PIN/password. */
 authRouter.post("/student/login", loginLimiter, ah(async (req, res) => {
   const body = parse(z.object({ code, fullName: z.string().trim().min(1).max(80), pin: z.string().min(1).max(10) }), req.body);
   const m = await prisma.classMembership.findFirst({
@@ -115,9 +147,18 @@ authRouter.get("/me", requireAuth, ah(async (req, res) => {
     if (!t) throw new HttpError(401, "ACCOUNT_NOT_FOUND");
     return res.json({ user: { role: "TEACHER", id: t.id, fullName: t.fullName, email: t.user.email, language: t.language } });
   }
-  const s = await prisma.studentProfile.findUnique({ where: { id: a.pid }, include: { membership: { include: { class: { select: { id: true, name: true } } } } } });
+  const s = await prisma.studentProfile.findUnique({ where: { id: a.pid }, include: { user: { select: { username: true } }, membership: { include: { class: { select: { id: true, name: true } } } } } });
   if (!s || !s.membership) throw new HttpError(401, "ACCOUNT_NOT_FOUND");
-  res.json({ user: { role: "STUDENT", id: s.id, fullName: s.fullName, avatar: s.avatar, classId: s.membership.class.id, className: s.membership.class.name } });
+  res.json({ user: { role: "STUDENT", id: s.id, fullName: s.fullName, avatar: s.avatar, classId: s.membership.class.id, className: s.membership.class.name, username: s.user.username } });
+}));
+
+/** Any signed-in user changes their own password (current password required). */
+authRouter.post("/me/password", requireAuth, loginLimiter, ah(async (req, res) => {
+  const b = parse(z.object({ current: z.string().min(1).max(200), next: z.string().min(6).max(200) }), req.body);
+  const user = await prisma.user.findUnique({ where: { id: req.auth!.sub } });
+  if (!user || !(await verifySecret(b.current, user.passwordHash))) throw new HttpError(401, "INVALID_CREDENTIALS");
+  await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashSecret(b.next) } });
+  res.json({ ok: true });
 }));
 
 authRouter.patch("/me/language", requireAuth, ah(async (req, res) => {

@@ -3,6 +3,7 @@ import { Medal } from "lucide-react";
 import { AvatarImg, Card, Empty, Field, LanguageSwitcher, PageLoader, Select, cx, fmt } from "../../components/ui";
 import { useT } from "../../i18n";
 import { useAuth } from "../../store/auth";
+import { ChangePasswordButton } from "../../components/ChangePassword";
 import { useQuality } from "../../store/catalog";
 import { Bar, PageHeader, useApi } from "./shared";
 
@@ -16,8 +17,8 @@ export function LeaderboardTable({ data }: { data: LB | null }) {
   return (
     <div className="space-y-1.5">
       {data.rows.map((r) => (
-        <div key={r.studentId} className={cx("flex items-center gap-3 rounded-xl px-3 py-2", r.rank <= 3 ? "bg-amber-400/8 ring-1 ring-amber-300/15" : "bg-white/[.03]")}>
-          <span className={cx("w-8 text-center text-lg font-bold", r.rank === 1 ? "text-amber-300" : r.rank === 2 ? "text-slate-300" : r.rank === 3 ? "text-orange-400" : "text-slate-500")}>{r.rank <= 3 ? <Medal className="mx-auto size-5" /> : r.rank}</span>
+        <div key={r.studentId} className={cx("flex items-center gap-3 rounded-xl px-3 py-2", r.rank <= 3 && r.score > 0 ? "bg-amber-400/8 ring-1 ring-amber-300/15" : "bg-white/[.03]")}>
+          <span className={cx("w-8 shrink-0 text-center text-lg font-bold", r.score > 0 && r.rank === 1 ? "text-amber-300" : r.score > 0 && r.rank === 2 ? "text-slate-300" : r.score > 0 && r.rank === 3 ? "text-orange-400" : "text-slate-500")}>{r.rank <= 3 && r.score > 0 ? <Medal className="mx-auto size-5" /> : r.rank}</span>
           <AvatarImg avatar={r.avatar} className="size-9" />
           <span className="min-w-0 flex-1 truncate text-sm text-white">{r.fullName}</span>
           {r.detail && <span className="hidden text-xs text-slate-400 sm:inline">{r.detail}</span>}
@@ -75,12 +76,15 @@ export function Analytics() {
           <Card className="p-5 lg:col-span-2">
             <h3 className="mb-4 text-sm font-semibold text-white">{t("answersPerDay")}</h3>
             {data.perDay.length ? (
-              <div className="flex h-44 items-end gap-1.5">
+              <div className="flex h-44 items-stretch gap-1.5">
                 {data.perDay.map((d) => (
-                  <div key={d.day} className="flex flex-1 flex-col items-center gap-1" title={`${d.day}: ${d.correct}/${d.total}`}>
-                    <div className="flex w-full flex-1 flex-col justify-end overflow-hidden rounded-t-md">
-                      <div className="w-full bg-rose-400/50" style={{ height: `${((d.total - d.correct) / maxDay) * 100}%` }} />
-                      <div className="w-full bg-emerald-400/80" style={{ height: `${(d.correct / maxDay) * 100}%` }} />
+                  <div key={d.day} className="flex min-w-0 max-w-16 flex-1 flex-col items-center gap-1" title={`${d.day}: ${d.correct}/${d.total}`}>
+                    <span className="text-[10px] tabular-nums text-slate-400">{d.total}</span>
+                    <div className="relative w-full flex-1">
+                      <div className="absolute inset-x-0 bottom-0 flex flex-col overflow-hidden rounded-t-md" style={{ height: `${(d.total / maxDay) * 100}%` }}>
+                        <div className="w-full bg-rose-400/50" style={{ flexGrow: d.total - d.correct }} />
+                        <div className="w-full bg-emerald-400/80" style={{ flexGrow: d.correct }} />
+                      </div>
                     </div>
                     <span className="text-[10px] text-slate-500">{d.day.slice(5)}</span>
                   </div>
@@ -119,6 +123,7 @@ export function SettingsPage() {
       <PageHeader title={t("navSettings")} />
       <Card className="space-y-5 p-5">
         <div><div className="text-xs uppercase tracking-wide text-slate-400">{t("profile")}</div><div className="mt-1 text-white">{user?.fullName}</div>{user?.role === "TEACHER" && <div className="text-sm text-slate-400">{user.email}</div>}</div>
+        <ChangePasswordButton />
         <Field label={t("interfaceLanguage")}><div><LanguageSwitcher /></div></Field>
         <Field label={`${t("graphics")} — ${t("quality")}`}>
           <Select value={quality} onChange={(e) => setQuality(e.target.value as "low" | "high")}><option value="high">{t("high")}</option><option value="low">{t("low")}</option></Select>

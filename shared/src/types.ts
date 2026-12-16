@@ -125,4 +125,6 @@ export interface StudentCardDTO {
   online: boolean;
   lastSeenAt: string | null;
   classId: string;
+  /** Student login (null for accounts created before logins existed). */
+  username: string | null;
 }

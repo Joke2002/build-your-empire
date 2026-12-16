@@ -15,7 +15,9 @@ Interface languages: **Kyrgyz (default)**, Russian, English.
 |---|---|
 | Teacher accounts (bcrypt + JWT), role-based access, ownership checks on every class/student/lesson route | ✅ |
 | Classes: create / edit / delete (type-the-name confirmation), access code, QR code, regenerate code, open/close joining, sessions | ✅ |
-| Student onboarding: code or QR → name + PIN → 3D avatar → 3D starter house → personal city (500 gold), duplicate-name protection, PIN return login, teacher PIN reset | ✅ |
+| Accounts: one sign-in page (`/login`) — students with their **login + password**, teachers with email + password; everyone can change their own password | ✅ |
+| Student registration: code or QR → name + login + password → 3D avatar → 3D starter house → personal city (500 gold); unique logins, duplicate-name protection | ✅ |
+| Teacher manages students: list view with edit (name, login, password, avatar, move to another class), one-time password reset, add student, delete | ✅ |
 | Teacher dashboard: totals, online now, active lessons, answers, accuracy, recently active students | ✅ live |
 | Student cards (avatar, name, level, gold, buildings, technologies, correct answers, online) → click opens **that student's saved 3D city** from PostgreSQL, read-only by default, with stats, technologies, achievements, ledger | ✅ live |
 | 3D city: React Three Fiber, GLB models, instanced rendering, auto-tiling roads, cars + pedestrians, shadows, sky, territories, pan/rotate/zoom (mouse + touch), camera bounds, low/high quality | ✅ |
@@ -104,7 +106,7 @@ uses it. Manual equivalents: `npm run setup` (migrate + seed) and `npm run dev`.
 |---|---|
 | Teacher | `demo.teacher@empire.dev` / `DemoTeacher123!` |
 | Class code | `DEMO42` |
-| Students | “Aibek Toktogulov” PIN `1111`, “Aizada Bekova” PIN `2222`, “Nurlan Asanov” PIN `3333` |
+| Students | login `aibek` / `aibek123`, `aizada` / `aizada123`, `nurlan` / `nurlan123` |
 
 Production: run the seed with `SEED_DEMO=false`.
 

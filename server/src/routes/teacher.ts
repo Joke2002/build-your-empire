@@ -1,11 +1,13 @@
 import { Router } from "express";
 import QRCode from "qrcode";
 import { z } from "zod";
-import { DEFAULT_ECONOMY, DIFFICULTIES, EV, SUBJECTS, mergeEconomy } from "@empire/shared";
-import { randomCode, randomPin, hashSecret, teacherOnly } from "../auth/auth.js";
+import { AVATARS, DEFAULT_ECONOMY, DIFFICULTIES, EV, STARTER_HOUSE_IDS, SUBJECTS, mergeEconomy } from "@empire/shared";
+import { hashSecret, normalizeName, randomCode, teacherOnly } from "../auth/auth.js";
+import { studentPassword, usernameSchema } from "./auth.js";
+import { createCityForStudent } from "../services/city.js";
 import { config } from "../config.js";
 import { isUniqueViolation, prisma, transaction } from "../db.js";
-import { ah, badRequest, forbidden, notFound, parse } from "../lib/http.js";
+import { ah, badRequest, conflict, forbidden, notFound, parse } from "../lib/http.js";
 import { emitTo, isOnline, onlineIn, rooms } from "../realtime.js";
 import { demolishBuilding, loadCity, moveBuilding, syncStudent } from "../services/city.js";
 import { applyGold, lockWallet } from "../services/economy.js";
@@ -191,7 +193,7 @@ teacherRouter.get("/students/:studentId/city", ah(async (req, res) => {
   const studentId = m.studentId;
   await syncStudent(studentId); // bring passive income & progression up to date before inspection
   const [profile, city, wallet, techTree, achievements, bySubject, answers, stats, recentTx] = await Promise.all([
-    prisma.studentProfile.findUniqueOrThrow({ where: { id: studentId }, include: { user: { select: { lastSeenAt: true, createdAt: true } } } }),
+    prisma.studentProfile.findUniqueOrThrow({ where: { id: studentId }, include: { user: { select: { lastSeenAt: true, createdAt: true, username: true } } } }),
     loadCity(studentId),
     prisma.wallet.findUniqueOrThrow({ where: { studentId } }),
     techTreeForStudent(studentId),
@@ -205,7 +207,7 @@ teacherRouter.get("/students/:studentId/city", ah(async (req, res) => {
   const correct = answers.find((a) => a.isCorrect)?._count ?? 0;
   const subjects = Object.fromEntries(SUBJECTS.map((s) => [s, Object.entries(bySubject).filter(([k]) => k.startsWith(s + ":")).reduce((t, [, v]) => t + v, 0)]));
   res.json({
-    student: { id: profile.id, fullName: profile.fullName, avatar: profile.avatar, currentStreak: profile.currentStreak, bestStreak: profile.bestStreak, lastSeenAt: profile.user.lastSeenAt, joinedAt: profile.user.createdAt, online: isOnline(studentId) },
+    student: { id: profile.id, fullName: profile.fullName, username: profile.user.username, avatar: profile.avatar, currentStreak: profile.currentStreak, bestStreak: profile.bestStreak, lastSeenAt: profile.user.lastSeenAt, joinedAt: profile.user.createdAt, online: isOnline(studentId) },
     class: { id: m.class.id, name: m.class.name, allowTeacherCityEdits: m.class.allowTeacherCityEdits, demolishRefundPercent: mergeEconomy(m.class.economy).demolishRefundPercent },
     city,
     wallet: { gold: wallet.gold, researchPoints: wallet.researchPoints, totalEarned: wallet.totalEarned },
@@ -252,12 +254,95 @@ teacherRouter.post("/students/:studentId/gold", ah(async (req, res) => {
   res.json({ gold: wallet.gold });
 }));
 
-teacherRouter.post("/students/:studentId/reset-pin", ah(async (req, res) => {
+/** Readable random password for a student (no easily confused characters). */
+function randomPassword(): string {
+  const a = "abcdefghjkmnpqrstuvwxyz23456789";
+  return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => a[b % a.length]).join("");
+}
+
+async function resetPassword(teacherId: string, studentId: string) {
+  const m = await ownedStudent(teacherId, studentId);
+  const password = randomPassword();
+  const s = await prisma.studentProfile.findUniqueOrThrow({ where: { id: m.studentId }, select: { userId: true, user: { select: { username: true } } } });
+  await prisma.user.update({ where: { id: s.userId }, data: { passwordHash: await hashSecret(password) } });
+  return { password, username: s.user.username };
+}
+teacherRouter.post("/students/:studentId/reset-password", ah(async (req, res) => res.json(await resetPassword(req.auth!.pid, req.params.studentId))));
+// Backwards-compatible alias used by older clients.
+teacherRouter.post("/students/:studentId/reset-pin", ah(async (req, res) => { const r = await resetPassword(req.auth!.pid, req.params.studentId); res.json({ pin: r.password, ...r }); }));
+
+const avatarSchema = z.enum(AVATARS.map((a) => a.id) as [string, ...string[]]);
+
+/** Edit a student: name, login, password, avatar, or move to another of the teacher's classes. */
+teacherRouter.patch("/students/:studentId", ah(async (req, res) => {
   const m = await ownedStudent(req.auth!.pid, req.params.studentId);
-  const pin = randomPin();
-  const s = await prisma.studentProfile.findUniqueOrThrow({ where: { id: m.studentId }, select: { userId: true } });
-  await prisma.user.update({ where: { id: s.userId }, data: { passwordHash: await hashSecret(pin) } });
-  res.json({ pin });
+  const b = parse(z.object({
+    fullName: z.string().trim().min(2).max(80).regex(/^[\p{L}\p{M}\s'.-]+$/u).optional(),
+    username: usernameSchema.optional(),
+    password: studentPassword.optional(),
+    avatar: avatarSchema.optional(),
+    classId: z.string().optional(),
+  }), req.body);
+  if (b.classId && b.classId !== m.classId) await ownedClass(req.auth!.pid, b.classId);
+  const profile = await prisma.studentProfile.findUniqueOrThrow({ where: { id: m.studentId }, select: { userId: true, fullName: true } });
+  if (b.username !== undefined) {
+    const taken = await prisma.user.findUnique({ where: { username: b.username }, select: { id: true } });
+    if (taken && taken.id !== profile.userId) throw conflict("USERNAME_TAKEN", "This login is already taken");
+  }
+  try {
+    await transaction(async (tx) => {
+      if (b.username !== undefined || b.password) {
+        await tx.user.update({ where: { id: profile.userId }, data: { ...(b.username !== undefined ? { username: b.username } : {}), ...(b.password ? { passwordHash: await hashSecret(b.password) } : {}) } });
+      }
+      if (b.fullName || b.avatar) await tx.studentProfile.update({ where: { id: m.studentId }, data: { ...(b.fullName ? { fullName: b.fullName.replace(/\s+/g, " ") } : {}), ...(b.avatar ? { avatar: b.avatar } : {}) } });
+      if (b.fullName || (b.classId && b.classId !== m.classId)) {
+        await tx.classMembership.update({ where: { studentId: m.studentId }, data: { normalizedName: normalizeName(b.fullName ?? profile.fullName), ...(b.classId ? { classId: b.classId } : {}) } });
+      }
+    });
+  } catch (e) {
+    if (isUniqueViolation(e)) {
+      const target = String((e as { meta?: { target?: unknown } }).meta?.target ?? "");
+      throw conflict(target.includes("username") ? "USERNAME_TAKEN" : "NAME_TAKEN");
+    }
+    throw e;
+  }
+  const [card] = await studentCards({ studentId: m.studentId });
+  if (card) {
+    emitTo(rooms.classTeachers(m.classId), EV.STUDENT_UPDATED, card);
+    if (card.classId !== m.classId) emitTo(rooms.classTeachers(card.classId), EV.STUDENT_JOINED, card);
+  }
+  res.json(card);
+}));
+
+/** The teacher creates a student account directly (for students without a phone at hand). */
+teacherRouter.post("/classes/:id/students", ah(async (req, res) => {
+  const c = await ownedClass(req.auth!.pid, req.params.id);
+  const b = parse(z.object({
+    fullName: z.string().trim().min(2).max(80).regex(/^[\p{L}\p{M}\s'.-]+$/u),
+    username: usernameSchema,
+    password: studentPassword,
+    avatar: avatarSchema.default("explorer"),
+    starterHouse: z.enum(STARTER_HOUSE_IDS as unknown as [string, ...string[]]).default("modern_house"),
+  }), req.body);
+  if (await prisma.user.findUnique({ where: { username: b.username }, select: { id: true } })) throw conflict("USERNAME_TAKEN", "This login is already taken");
+  try {
+    const student = await transaction(async (tx) => {
+      const user = await tx.user.create({ data: { role: "STUDENT", username: b.username, passwordHash: await hashSecret(b.password) } });
+      const st = await tx.studentProfile.create({ data: { userId: user.id, fullName: b.fullName.replace(/\s+/g, " "), avatar: b.avatar } });
+      await tx.classMembership.create({ data: { classId: c.id, studentId: st.id, normalizedName: normalizeName(b.fullName) } });
+      await createCityForStudent(tx, st.id, b.fullName.split(" ")[0], b.starterHouse, mergeEconomy(c.economy));
+      return st;
+    });
+    const [card] = await studentCards({ studentId: student.id });
+    emitTo(rooms.classTeachers(c.id), EV.STUDENT_JOINED, card);
+    res.status(201).json(card);
+  } catch (e) {
+    if (isUniqueViolation(e)) {
+      const target = String((e as { meta?: { target?: unknown } }).meta?.target ?? "");
+      throw conflict(target.includes("username") ? "USERNAME_TAKEN" : "NAME_TAKEN");
+    }
+    throw e;
+  }
 }));
 
 teacherRouter.delete("/students/:studentId", ah(async (req, res) => {

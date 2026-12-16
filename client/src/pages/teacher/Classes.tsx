@@ -6,6 +6,7 @@ import { Badge, Button, Card, ConfirmDialog, Empty, Field, Input, Modal, PageLoa
 import { useT } from "../../i18n";
 import { api } from "../../lib/api";
 import { PageHeader, StudentCard, useApi, useLiveStudents } from "./shared";
+import { AddStudentButton, StudentsTable, ViewToggle } from "./StudentManage";
 
 interface ClassRow { id: string; name: string; description: string; accessCode: string; studentCount: number; online: number; joinOpen: boolean; activeSession: unknown; activeLesson: { id: string; title: string } | null }
 
@@ -32,9 +33,9 @@ export function Classes() {
           {data.map((c) => (
             <Link key={c.id} to={`/teacher/classes/${c.id}`}>
               <Card className="h-full p-5 transition hover:-translate-y-0.5 hover:border-accent/40">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0"><div className="truncate text-lg font-semibold text-white">{c.name}</div><div className="mt-0.5 line-clamp-2 text-sm text-slate-400">{c.description}</div></div>
-                  <span className="rounded-lg bg-white/5 px-2.5 py-1 font-mono text-sm tracking-widest text-sky-200">{c.accessCode}</span>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1"><div className="text-lg font-semibold text-white">{c.name}</div><div className="mt-0.5 line-clamp-2 text-sm text-slate-400">{c.description}</div></div>
+                  <span className="shrink-0 rounded-lg bg-white/5 px-2.5 py-1 font-mono text-sm tracking-widest text-sky-200">{c.accessCode}</span>
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Badge><Users className="size-3" /> {c.studentCount}</Badge>
@@ -69,7 +70,9 @@ export function ClassDetail() {
   const [settings, setSettings] = useState(false);
   const [del, setDel] = useState(false);
   const ids = useMemo(() => (id ? [id] : []), [id]);
-  const [students] = useLiveStudents(ids, data?.students, (ev) => { if (ev.startsWith("lesson:")) reload(); });
+  const [students, setStudents] = useLiveStudents(ids, data?.students, (ev) => { if (ev.startsWith("lesson:")) reload(); });
+  const [view, setView] = useState<"cards" | "list">(() => (localStorage.getItem("bye.studentsView") as "cards" | "list") ?? "cards");
+  const allClasses = useApi<{ id: string; name: string }[]>("/teacher/classes");
   if (!data) return <PageLoader />;
 
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); await reload(); } catch (e) { toast(err(e), "error"); } };
@@ -114,8 +117,16 @@ export function ClassDetail() {
         </Card>
       </div>
 
-      <h2 className="mb-3 mt-8 text-sm font-semibold uppercase tracking-wide text-slate-400">{t("students")}</h2>
-      {students.length ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{students.map((s) => <StudentCard key={s.id} s={s} />)}</div> : <Empty>{t("noStudents")}</Empty>}
+      <div className="mb-3 mt-8 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">{t("students")} ({students.length})</h2>
+        <div className="flex flex-wrap gap-2">
+          <ViewToggle value={view} onChange={(v) => { localStorage.setItem("bye.studentsView", v); setView(v); }} />
+          <AddStudentButton classId={data.id} onCreated={(c) => setStudents((cs) => [...cs.filter((x) => x.id !== c.id), c])} />
+        </div>
+      </div>
+      {!students.length ? <Empty>{t("noStudents")}</Empty> : view === "list" ? (
+        <StudentsTable students={students} classes={allClasses.data ?? []} onChange={(c) => setStudents((cs) => (c.classId === data.id ? cs.map((x) => (x.id === c.id ? c : x)) : cs.filter((x) => x.id !== c.id)))} onRemove={(id) => setStudents((cs) => cs.filter((x) => x.id !== id))} />
+      ) : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">{students.map((s) => <StudentCard key={s.id} s={s} />)}</div>}
 
       <Modal open={!!qr} onClose={() => setQr(null)} title={`${t("scanToJoin")} — ${data.name}`} wide>
         {qr && (

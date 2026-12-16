@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Building2, GraduationCap, LogIn, Sparkles, Users } from "lucide-react";
 import { Button, Card, Field, Input, LanguageSwitcher, toast } from "../components/ui";
 import { useT } from "../i18n";
@@ -37,8 +37,8 @@ export function Landing() {
               <Link to={user.role === "TEACHER" ? "/teacher" : "/play"}><Button size="lg">{user.fullName} →</Button></Link>
             ) : (
               <>
-                <Link to="/join"><Button size="lg" variant="gold"><Users className="size-5" /> {t("joinClass")}</Button></Link>
-                <Link to="/login"><Button size="lg" variant="secondary"><LogIn className="size-5" /> {t("haveCity")}</Button></Link>
+                <Link to="/login"><Button size="lg"><LogIn className="size-5" /> {t("signIn")}</Button></Link>
+                <Link to="/join"><Button size="lg" variant="gold"><Users className="size-5" /> {t("registerStudent")}</Button></Link>
               </>
             )}
           </div>
@@ -60,8 +60,8 @@ export function Landing() {
           <h2 className="mt-3 text-lg font-semibold text-white">{t("iAmTeacher")}</h2>
           <p className="mt-1 text-sm text-slate-400">{t("landingTeacher")}</p>
           <div className="mt-5 flex gap-2">
-            <Link to="/teacher/login"><Button>{t("signIn")}</Button></Link>
-            <Link to="/teacher/register"><Button variant="secondary">{t("signUp")}</Button></Link>
+            <Link to="/login"><Button>{t("signIn")}</Button></Link>
+            <Link to="/teacher/register"><Button variant="secondary">{t("registerTeacher")}</Button></Link>
           </div>
         </Card>
         <Card className="p-6">
@@ -69,8 +69,8 @@ export function Landing() {
           <h2 className="mt-3 text-lg font-semibold text-white">{t("iAmStudent")}</h2>
           <p className="mt-1 text-sm text-slate-400">{t("landingStudent")}</p>
           <div className="mt-5 flex gap-2">
-            <Link to="/join"><Button variant="gold">{t("joinClass")}</Button></Link>
-            <Link to="/login"><Button variant="secondary">{t("haveCity")}</Button></Link>
+            <Link to="/login"><Button>{t("signIn")}</Button></Link>
+            <Link to="/join"><Button variant="gold">{t("registerStudent")}</Button></Link>
           </div>
         </Card>
       </section>
@@ -108,27 +108,27 @@ export function TeacherAuth({ mode }: { mode: "login" | "register" }) {
           <Button type="submit" className="w-full" size="lg" loading={busy}>{mode === "login" ? t("signIn") : t("signUp")}</Button>
         </form>
         <p className="mt-5 text-center text-sm text-slate-400">
-          {mode === "login" ? <>{t("noAccount")} <Link className="text-accent hover:underline" to="/teacher/register">{t("signUp")}</Link></> : <>{t("haveAccount")} <Link className="text-accent hover:underline" to="/teacher/login">{t("signIn")}</Link></>}
+          {t("haveAccount")} <Link className="text-accent hover:underline" to="/login">{t("signIn")}</Link>
         </p>
       </Card>
     </Shell>
   );
 }
 
-export function StudentLogin() {
+/** One sign-in page for everyone: students use their login, teachers their email. */
+export function Login() {
   const { t, err } = useT();
   const nav = useNavigate();
-  const [params] = useSearchParams();
   const login = useAuth((s) => s.login);
-  const [form, setForm] = useState({ code: params.get("code") ?? "", fullName: "", pin: "" });
+  const [form, setForm] = useState({ login: "", password: "" });
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
-      const r = await api<{ token: string; user: SessionUser }>("/auth/student/login", { body: form });
+      const r = await api<{ token: string; user: SessionUser }>("/auth/login", { body: { login: form.login.trim(), password: form.password } });
       login(r.token, r.user);
-      nav("/play");
+      nav(r.user.role === "TEACHER" ? "/teacher" : "/play");
     } catch (e) {
       toast(err(e), "error");
     } finally {
@@ -137,15 +137,21 @@ export function StudentLogin() {
   };
   return (
     <Shell>
-      <Card className="mx-auto mt-8 max-w-md p-7 animate-in">
-        <h1 className="text-xl font-semibold text-white">{t("studentLogin")}</h1>
+      <Card className="mx-auto mt-4 max-w-md p-6 animate-in sm:mt-8 sm:p-7">
+        <h1 className="text-xl font-semibold text-white">{t("loginTitle")}</h1>
         <form onSubmit={submit} className="mt-6 space-y-4">
-          <Field label={t("classCode")}><Input required value={form.code} maxLength={6} className="font-mono uppercase tracking-[.3em]" onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} /></Field>
-          <Field label={t("fullName")}><Input required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} autoComplete="name" /></Field>
-          <Field label={t("pin")}><Input required inputMode="numeric" type="password" maxLength={6} value={form.pin} onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, "") })} /></Field>
+          <Field label={t("loginField")} hint={t("loginFieldHint")}>
+            <Input required value={form.login} onChange={(e) => setForm({ ...form, login: e.target.value })} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} data-testid="login-field" />
+          </Field>
+          <Field label={t("password")}>
+            <Input type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="current-password" data-testid="password-field" />
+          </Field>
           <Button type="submit" className="w-full" size="lg" loading={busy}>{t("signIn")}</Button>
         </form>
-        <p className="mt-5 text-center text-sm text-slate-400"><Link className="text-accent hover:underline" to="/join">{t("joinClass")}</Link></p>
+        <div className="mt-6 grid gap-2 border-t border-white/8 pt-5 text-sm">
+          <div className="flex items-center justify-between gap-2"><span className="text-slate-400">{t("noAccountStudent")}</span><Link to="/join"><Button size="sm" variant="gold">{t("registerStudent")}</Button></Link></div>
+          <div className="flex items-center justify-between gap-2"><span className="text-slate-400">{t("noAccountTeacher")}</span><Link to="/teacher/register"><Button size="sm" variant="secondary">{t("registerTeacher")}</Button></Link></div>
+        </div>
       </Card>
     </Shell>
   );

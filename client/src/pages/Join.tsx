@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Check, Coins } from "lucide-react";
 import { AVATARS, STARTER_HOUSE_IDS } from "@empire/shared";
 import { Button, Card, Field, Input, cx, toast } from "../components/ui";
@@ -23,7 +23,9 @@ export function Join() {
   const [code, setCode] = useState((params.get("code") ?? "").toUpperCase());
   const [cls, setCls] = useState<{ className: string; teacherName: string } | null>(null);
   const [fullName, setFullName] = useState("");
-  const [pin, setPin] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [password2, setPassword2] = useState("");
   const [avatar, setAvatar] = useState<string>("explorer");
   const [house, setHouse] = useState<string>(STARTER_HOUSE_IDS[0]);
   const [cityName, setCityName] = useState("");
@@ -49,24 +51,29 @@ export function Join() {
   const create = async () => {
     setBusy(true);
     try {
-      const r = await api<{ token: string; user: SessionUser }>("/auth/student/join", { body: { code, fullName: fullName.trim(), pin, avatar, starterHouse: house, cityName: cityName.trim() || undefined } });
+      const r = await api<{ token: string; user: SessionUser }>("/auth/student/join", { body: { code, fullName: fullName.trim(), username: username.trim(), password, avatar, starterHouse: house, cityName: cityName.trim() || undefined } });
       login(r.token, r.user);
       nav("/play");
     } catch (e) {
       toast(err(e), "error");
-      if ((e as { code?: string }).code === "NAME_TAKEN") setStep(1);
+      if (["NAME_TAKEN", "USERNAME_TAKEN", "VALIDATION_ERROR"].includes((e as { code?: string }).code ?? "")) setStep(1);
     } finally {
       setBusy(false);
     }
   };
 
   const nameOk = fullName.trim().length >= 2 && /^[\p{L}\p{M}\s'.-]+$/u.test(fullName.trim());
-  const pinOk = /^\d{4,6}$/.test(pin);
+  const userOk = /^[\p{L}\p{N}_.-]{3,30}$/u.test(username.trim());
+  const passOk = password.length >= 6 && password === password2;
 
   return (
     <Shell>
       <div className="mx-auto max-w-3xl">
-        <ol className="mb-6 flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="mb-4 flex items-center justify-between text-sm sm:hidden">
+          <span className="font-semibold text-white">{t(STEPS[step])}</span><span className="text-slate-400">{step + 1} / {STEPS.length}</span>
+        </div>
+        <div className="mb-6 h-1.5 overflow-hidden rounded-full bg-white/10 sm:hidden"><div className="h-full rounded-full bg-accent transition-all" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} /></div>
+        <ol className="mb-6 hidden items-center gap-2 overflow-x-auto pb-1 sm:flex">
           {STEPS.map((s, i) => (
             <li key={s} className="flex items-center gap-2">
               <span className={cx("flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-bold", i < step ? "bg-emerald-500 text-white" : i === step ? "bg-accent text-white" : "bg-white/8 text-slate-400")}>{i < step ? <Check className="size-4" /> : i + 1}</span>
@@ -82,6 +89,7 @@ export function Join() {
               <p className="text-slate-300">{t("enterCode")}</p>
               <Input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} placeholder="ABC123" className="h-16 text-center font-mono text-3xl uppercase tracking-[.5em]" autoFocus onKeyDown={(e) => e.key === "Enter" && lookup()} />
               <Button size="lg" className="w-full" disabled={code.length !== 6} loading={busy} onClick={() => lookup()}>{t("next")}</Button>
+              <p className="text-center text-sm text-slate-400">{t("haveAccountLogin")} <Link to="/login" className="text-accent hover:underline">{t("signIn")}</Link></p>
             </div>
           )}
 
@@ -93,8 +101,13 @@ export function Join() {
                 <div className="text-sm text-slate-400">{t("teacher")}: {cls.teacherName}</div>
               </div>
               <Field label={t("fullName")}><Input value={fullName} onChange={(e) => setFullName(e.target.value)} autoFocus autoComplete="name" maxLength={80} /></Field>
-              <Field label={t("pin")} hint={t("pinHint")}><Input value={pin} inputMode="numeric" maxLength={6} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} className="font-mono tracking-[.4em]" /></Field>
-              <div className="flex justify-between"><Button variant="ghost" onClick={() => setStep(0)}>{t("back")}</Button><Button disabled={!nameOk || !pinOk} onClick={() => setStep(2)}>{t("next")}</Button></div>
+              <Field label={t("username")} hint={t("usernameHint")}><Input value={username} onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={30} data-testid="join-username" /></Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label={t("password")} hint={t("passwordHint")}><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" data-testid="join-password" /></Field>
+                <Field label={t("passwordRepeat")} hint={password2 && password !== password2 ? t("passwordsDontMatch") : undefined}><Input type="password" value={password2} onChange={(e) => setPassword2(e.target.value)} autoComplete="new-password" data-testid="join-password2" /></Field>
+              </div>
+              <div className="flex justify-between"><Button variant="ghost" onClick={() => setStep(0)}>{t("back")}</Button><Button disabled={!nameOk || !userOk || !passOk} onClick={() => setStep(2)}>{t("next")}</Button></div>
+              <p className="text-center text-sm text-slate-400">{t("haveAccountLogin")} <Link to="/login" className="text-accent hover:underline">{t("signIn")}</Link></p>
             </div>
           )}
 
@@ -140,7 +153,7 @@ export function Join() {
                 <img src={`/assets/thumbs/avatar_${avatar}.png`} className="size-20 rounded-2xl bg-white/5" alt="" />
                 <div>
                   <div className="text-lg font-semibold text-white">{fullName}</div>
-                  <div className="text-sm text-slate-400">{cls?.className}</div>
+                  <div className="text-sm text-slate-400">{cls?.className} · {t("username")}: <b className="text-slate-200">{username}</b></div>
                   <div className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-amber-300"><Coins className="size-4" /> {t("startingGold")}</div>
                 </div>
               </div>

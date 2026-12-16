@@ -10,9 +10,10 @@ import { getSocket } from "../../lib/socket";
 import { useCatalog, useQuality } from "../../store/catalog";
 import { CityScene, type CityMode } from "../../three/CityScene";
 import { Bar, useApi } from "./shared";
+import { CredentialsModal, StudentEditModal } from "./StudentManage";
 
 interface CityView {
-  student: { id: string; fullName: string; avatar: string; currentStreak: number; bestStreak: number; lastSeenAt: string | null; online: boolean };
+  student: { id: string; fullName: string; username: string | null; avatar: string; currentStreak: number; bestStreak: number; lastSeenAt: string | null; online: boolean };
   class: { id: string; name: string; allowTeacherCityEdits: boolean; demolishRefundPercent: number };
   city: CityDTO;
   wallet: { gold: number; researchPoints: number; totalEarned: number };
@@ -35,7 +36,9 @@ export function StudentCity() {
   const [selected, setSelected] = useState<string | null>(null);
   const [edit, setEdit] = useState(false);
   const [mode, setMode] = useState<CityMode>({ kind: "view" });
-  const [pin, setPin] = useState<string | null>(null);
+  const [creds, setCreds] = useState<{ fullName: string; username: string | null; password: string } | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const classes = useApi<{ id: string; name: string }[]>("/teacher/classes");
   const [goldOpen, setGoldOpen] = useState(false);
   const [remove, setRemove] = useState(false);
   const [demolish, setDemolish] = useState(false);
@@ -71,9 +74,10 @@ export function StudentCity() {
         <Link to="/teacher/students"><Button variant="secondary" data-testid="back-to-students"><ArrowLeft className="size-4" /> {t("backToStudents")}</Button></Link>
         <div className="flex flex-wrap gap-2">
           {data.class.allowTeacherCityEdits && <Button variant={edit ? "gold" : "secondary"} onClick={() => { setEdit(!edit); setMode({ kind: "view" }); }}>{edit ? <Pencil className="size-4" /> : <Eye className="size-4" />} {edit ? t("editMode") : t("inspectMode")}</Button>}
-          <Button variant="secondary" onClick={() => setGoldOpen(true)}><Coins className="size-4" /> {t("giveGold")}</Button>
-          <Button variant="secondary" onClick={async () => setPin((await api<{ pin: string }>(`/teacher/students/${id}/reset-pin`, { method: "POST" })).pin)}><KeyRound className="size-4" /> {t("resetPin")}</Button>
-          <Button variant="ghost" onClick={() => setRemove(true)}><Trash2 className="size-4" /></Button>
+          <Button variant="secondary" onClick={() => setGoldOpen(true)} aria-label={t("giveGold")}><Coins className="size-4" /> <span className="hidden sm:inline">{t("giveGold")}</span></Button>
+          <Button variant="secondary" onClick={() => setEditOpen(true)} data-testid="city-edit-student"><Pencil className="size-4" /> <span className="hidden sm:inline">{t("edit")}</span></Button>
+          <Button variant="secondary" onClick={async () => { try { const r = await api<{ password: string; username: string | null }>(`/teacher/students/${id}/reset-password`, { method: "POST" }); setCreds({ fullName: data.student.fullName, ...r }); } catch (e) { toast(err(e), "error"); } }} aria-label={t("resetPassword")}><KeyRound className="size-4" /> <span className="hidden sm:inline">{t("resetPassword")}</span></Button>
+          <Button variant="ghost" className="text-rose-300" onClick={() => setRemove(true)} aria-label={t("removeStudent")}><Trash2 className="size-4" /></Button>
         </div>
       </div>
 
@@ -81,7 +85,7 @@ export function StudentCity() {
         <AvatarImg avatar={data.student.avatar} online={data.student.online} className="size-16" />
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-semibold text-white" data-testid="city-owner">{data.student.fullName}</h1>
-          <div className="text-sm text-slate-400">{data.class.name} • {data.city.name} • <span className="text-sky-300">{t("level")} {data.city.level} — {loc(levelName)}</span></div>
+          <div className="text-sm text-slate-400">{data.student.username ? <span className="font-mono text-slate-300">@{data.student.username} · </span> : null}{data.class.name} • {data.city.name} • <span className="text-sky-300">{t("level")} {data.city.level} — {loc(levelName)}</span></div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Badge tone="amber"><Coins className="size-3" /> {fmt(data.wallet.gold)}</Badge>
@@ -156,7 +160,8 @@ export function StudentCity() {
         </div>
       </div>
 
-      <Modal open={!!pin} onClose={() => setPin(null)} title={t("newPinIs")}><div className="py-4 text-center font-mono text-5xl tracking-[.4em] text-white">{pin}</div></Modal>
+      <CredentialsModal creds={creds} onClose={() => setCreds(null)} />
+      {editOpen && <StudentEditModal student={{ id: data.student.id, fullName: data.student.fullName, username: data.student.username, avatar: data.student.avatar, classId: data.class.id, level: data.city.level, gold: data.wallet.gold, buildingCount: 0, techCount: 0, correctCount: 0, online: data.student.online, lastSeenAt: data.student.lastSeenAt }} classes={classes.data ?? []} onClose={() => setEditOpen(false)} onSaved={() => reload()} />}
       <GoldModal open={goldOpen} onClose={() => setGoldOpen(false)} studentId={id!} onDone={reload} />
       <ConfirmDialog open={remove} onClose={() => setRemove(false)} danger title={t("removeStudent")} message={t("removeStudentConfirm")} requireText={data.student.fullName}
         onConfirm={async () => { await api(`/teacher/students/${id}`, { method: "DELETE" }); location.assign("/teacher/students"); }} />

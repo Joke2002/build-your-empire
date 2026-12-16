@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Circle, Pause, Play, SkipForward, Square, XCircle } from "lucide-react";
 import { DIFFICULTIES } from "@empire/shared";
@@ -18,6 +18,8 @@ export function Lessons() {
   const quizzes = useApi<{ id: string; title: string }[]>("/teacher/quizzes");
   const [f, setF] = useState({ classId: params.get("classId") ?? "", title: "", quizId: "", mode: "SAME", difficulty: "BEGINNER" });
   const [busy, setBusy] = useState(false);
+  // With a single class there is nothing to choose.
+  useEffect(() => { if (!f.classId && classes.data?.length === 1) setF((x) => ({ ...x, classId: classes.data![0].id })); }, [classes.data, f.classId]);
   const create = async () => {
     setBusy(true);
     try {

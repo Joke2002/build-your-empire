@@ -134,7 +134,7 @@ describe("4–7 Student onboarding: join, avatar, starter house, personal city",
   });
 
   it("joins with avatar + starter house and gets an individual city", async () => {
-    const r = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "Aibek Test", pin: "4321", avatar: "engineer", starterHouse: "cozy_cottage" });
+    const r = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "Aibek Test", username: `aibek_${run}`, password: "secret4321", avatar: "engineer", starterHouse: "cozy_cottage" });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     state.s1 = r.body.token;
     state.s1id = r.body.user.id;
@@ -147,12 +147,26 @@ describe("4–7 Student onboarding: join, avatar, starter house, personal city",
   });
 
   it("prevents duplicate identities in the same class (case/space-insensitive)", async () => {
-    const r = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "  aibek   TEST ", pin: "1111", avatar: "explorer", starterHouse: "modern_house" });
+    const r = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "  aibek   TEST ", username: `other_${run}`, password: "secret1111", avatar: "explorer", starterHouse: "modern_house" });
     expect(r.status).toBe(409);
   });
 
+  it("rejects a taken login and a short password", async () => {
+    const dup = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "Someone Else", username: `aibek_${run}`, password: "secret000", avatar: "explorer", starterHouse: "modern_house" });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error).toBe("USERNAME_TAKEN");
+    const short = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "Someone Else", username: `short_${run}`, password: "123", avatar: "explorer", starterHouse: "modern_house" });
+    expect(short.status).toBe(400);
+  });
+
+  it("teachers can also use the unified login with their email", async () => {
+    const r = await api().post("/api/auth/login").send({ login: `T-${run}@TEST.dev`, password: "Secret123!" });
+    expect(r.status).toBe(200);
+    expect(r.body.user.role).toBe("TEACHER");
+  });
+
   it("second student gets a separate city", async () => {
-    const r = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "Aizada Test", pin: "9999", avatar: "scientist", starterHouse: "luxury_villa" });
+    const r = await api().post("/api/auth/student/join").send({ code: state.code, fullName: "Aizada Test", username: `aizada_${run}`, password: "secret9999", avatar: "scientist", starterHouse: "luxury_villa" });
     expect(r.status).toBe(201);
     state.s2 = r.body.token;
     state.s2id = r.body.user.id;
@@ -300,8 +314,9 @@ describe("10–14 City: purchase, place, rotate, persist, refresh, re-login", ()
 
   it("persists across refresh and re-login (PIN)", async () => {
     const before = (await api().get("/api/play/state").set(auth(state.s1))).body.city;
-    expect((await api().post("/api/auth/student/login").send({ code: state.code, fullName: "Aibek Test", pin: "0000" })).status).toBe(401);
-    const login = await api().post("/api/auth/student/login").send({ code: state.code.toLowerCase(), fullName: "aibek test", pin: "4321" });
+    expect((await api().post("/api/auth/login").send({ login: `aibek_${run}`, password: "wrong-pass" })).status).toBe(401);
+    const login = await api().post("/api/auth/login").send({ login: `AIBEK_${run}`, password: "secret4321" });
+    expect(login.body.user.role).toBe("STUDENT");
     expect(login.status).toBe(200);
     state.s1 = login.body.token;
     const after = (await api().get("/api/play/state").set(auth(state.s1))).body.city;
@@ -361,10 +376,47 @@ describe("16 Isolation between students and teachers", () => {
   });
 });
 
+describe("Teacher manages students", () => {
+  it("edits name, login, password and avatar; resets password; creates and deletes a student", async () => {
+    const t = auth(state.teacher);
+    const e = await api().patch(`/api/teacher/students/${state.s2id}`).set(t).send({ fullName: "Aizada Renamed", username: `aizada2_${run}`, avatar: "inventor" });
+    expect(e.status, JSON.stringify(e.body)).toBe(200);
+    expect(e.body.fullName).toBe("Aizada Renamed");
+    expect(e.body.username).toBe(`aizada2_${run}`);
+    expect(e.body.avatar).toBe("inventor");
+    expect((await api().patch(`/api/teacher/students/${state.s2id}`).set(t).send({ username: `aibek_${run}` })).body.error).toBe("USERNAME_TAKEN");
+    await api().patch(`/api/teacher/students/${state.s2id}`).set(t).send({ password: "newsecret1" }).expect(200);
+    expect((await api().post("/api/auth/login").send({ login: `aizada2_${run}`, password: "newsecret1" })).status).toBe(200);
+    const r = await api().post(`/api/teacher/students/${state.s2id}/reset-password`).set(t);
+    expect(r.body.password).toMatch(/^[a-z2-9]{8}$/);
+    const l = await api().post("/api/auth/login").send({ login: `aizada2_${run}`, password: r.body.password });
+    expect(l.status).toBe(200);
+    state.s2 = l.body.token;
+
+    const created = await api().post(`/api/teacher/classes/${state.classId}/students`).set(t).send({ fullName: "Created By Teacher", username: `made_${run}`, password: "secret777" });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const sl = await api().post("/api/auth/login").send({ login: `made_${run}`, password: "secret777" });
+    expect(sl.status).toBe(200);
+    expect((await api().get("/api/play/state").set(auth(sl.body.token))).body.wallet.gold).toBe(500);
+    await api().delete(`/api/teacher/students/${created.body.id}`).set(t).expect(200);
+    expect((await api().post("/api/auth/login").send({ login: `made_${run}`, password: "secret777" })).status).toBe(401);
+  });
+
+  it("users change their own password with the current one", async () => {
+    expect((await api().post("/api/auth/me/password").set(auth(state.s1)).send({ current: "wrong", next: "brandnew1" })).status).toBe(401);
+    await api().post("/api/auth/me/password").set(auth(state.s1)).send({ current: "secret4321", next: "brandnew1" }).expect(200);
+    expect((await api().post("/api/auth/login").send({ login: `aibek_${run}`, password: "brandnew1" })).status).toBe(200);
+  });
+
+  it("a student cannot use the management endpoints", async () => {
+    expect((await api().patch(`/api/teacher/students/${state.s1id}`).set(auth(state.s2)).send({ fullName: "Hacker" })).status).toBe(403);
+  });
+});
+
 describe("17 Simultaneous students", () => {
   it("handles many concurrent joins and answers without double rewards or lost updates", async () => {
     const names = Array.from({ length: 8 }, (_, i) => `Parallel Student ${String.fromCharCode(65 + i)}`);
-    const joins = await Promise.all(names.map((fullName) => api().post("/api/auth/student/join").send({ code: state.code, fullName, pin: "1234", avatar: "explorer", starterHouse: "modern_house" })));
+    const joins = await Promise.all(names.map((fullName, i) => api().post("/api/auth/student/join").send({ code: state.code, fullName, username: `par${i}_${run}`, password: "secret1234", avatar: "explorer", starterHouse: "modern_house" })));
     joins.forEach((j) => expect(j.status).toBe(201));
 
     const lesson = await api().post("/api/teacher/lessons").set(auth(state.teacher)).send({ classId: state.classId, title: "Parallel", mode: "RANDOM" });

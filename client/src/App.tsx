@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { PageLoader, Toaster } from "./components/ui";
 import { useLang } from "./i18n";
 import { useAuth } from "./store/auth";
-import { Landing, StudentLogin, TeacherAuth } from "./pages/Public";
+import { Landing, Login, TeacherAuth } from "./pages/Public";
 import { Join } from "./pages/Join";
 
 const TeacherApp = lazy(() => import("./pages/teacher/TeacherApp"));
@@ -14,7 +14,7 @@ function RequireRole({ role, children }: { role: "TEACHER" | "STUDENT"; children
   const { user, ready } = useAuth();
   const loc = useLocation();
   if (!ready) return <PageLoader />;
-  if (!user) return <Navigate to={role === "TEACHER" ? "/teacher/login" : "/login"} state={{ from: loc.pathname }} replace />;
+  if (!user) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
   if (user.role !== role) return <Navigate to={user.role === "TEACHER" ? "/teacher" : "/play"} replace />;
   return <>{children}</>;
 }
@@ -30,10 +30,10 @@ export function App() {
       <Suspense fallback={<PageLoader />}>
         <Routes>
           <Route path="/" element={<Landing />} />
-          <Route path="/teacher/login" element={<TeacherAuth mode="login" />} />
+          <Route path="/teacher/login" element={<Navigate to="/login" replace />} />
           <Route path="/teacher/register" element={<TeacherAuth mode="register" />} />
           <Route path="/join" element={<Join />} />
-          <Route path="/login" element={<StudentLogin />} />
+          <Route path="/login" element={<Login />} />
           <Route path="/teacher/*" element={<RequireRole role="TEACHER"><TeacherApp /></RequireRole>} />
           <Route path="/play" element={<RequireRole role="STUDENT"><Game /></RequireRole>} />
           {import.meta.env.DEV && <Route path="/dev/thumbs" element={<DevThumbs />} />}

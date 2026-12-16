@@ -19,9 +19,9 @@ export const DEMO = {
   teacherPassword: "DemoTeacher123!",
   classCode: "DEMO42",
   students: [
-    { name: "Aibek Toktogulov", avatar: "engineer", house: "modern_house", pin: "1111" },
-    { name: "Aizada Bekova", avatar: "scientist", house: "cozy_cottage", pin: "2222" },
-    { name: "Nurlan Asanov", avatar: "programmer", house: "future_smart_house", pin: "3333" },
+    { name: "Aibek Toktogulov", username: "aibek", avatar: "engineer", house: "modern_house", password: "aibek123" },
+    { name: "Aizada Bekova", username: "aizada", avatar: "scientist", house: "cozy_cottage", password: "aizada123" },
+    { name: "Nurlan Asanov", username: "nurlan", avatar: "programmer", house: "future_smart_house", password: "nurlan123" },
   ],
 };
 
@@ -51,6 +51,11 @@ async function seedDefinitions() {
 
 async function seedDemo() {
   if (await prisma.user.findUnique({ where: { email: DEMO.teacherEmail } })) {
+    // Give demo students created before logins existed their demo login + password.
+    for (const s of DEMO.students) {
+      const m = await prisma.classMembership.findFirst({ where: { class: { accessCode: DEMO.classCode }, normalizedName: s.name.toLowerCase() }, include: { student: { select: { userId: true, user: { select: { username: true } } } } } });
+      if (m && !m.student.user.username) await prisma.user.update({ where: { id: m.student.userId }, data: { username: s.username, passwordHash: await bcrypt.hash(s.password, 10) } });
+    }
     console.log("• Demo data already present — skipped");
     return;
   }
@@ -78,7 +83,7 @@ async function seedDemo() {
   // with the same structure (city, territories, starter house, wallet, starting balance).
   const { createCityForStudent } = await import("../src/services/city.js");
   for (const s of DEMO.students) {
-    const user = await prisma.user.create({ data: { role: "STUDENT", passwordHash: await bcrypt.hash(s.pin, 10) } });
+    const user = await prisma.user.create({ data: { role: "STUDENT", username: s.username, passwordHash: await bcrypt.hash(s.password, 10) } });
     const student = await prisma.studentProfile.create({ data: { userId: user.id, fullName: s.name, avatar: s.avatar } });
     await prisma.classMembership.create({ data: { classId: cls.id, studentId: student.id, normalizedName: s.name.toLowerCase() } });
     await prisma.$transaction((tx) => createCityForStudent(tx, student.id, s.name.split(" ")[0], s.house, DEFAULT_ECONOMY));

@@ -14,7 +14,7 @@ export async function studentCards(where: { classId?: string; classIds?: string[
       ...(where.classIds ? { classId: { in: where.classIds } } : {}),
       ...(where.studentId ? { studentId: where.studentId } : {}),
     },
-    include: { student: { include: { wallet: true, city: { select: { id: true, level: true } }, user: { select: { lastSeenAt: true } } } } },
+    include: { student: { include: { wallet: true, city: { select: { id: true, level: true } }, user: { select: { lastSeenAt: true, username: true } } } } },
     orderBy: { student: { fullName: "asc" } },
   });
   const ids = members.map((m) => m.studentId);
@@ -37,6 +37,7 @@ export async function studentCards(where: { classId?: string; classIds?: string[
     correctCount: correct.find((c) => c.studentId === m.studentId)?._count ?? 0,
     online: isOnline(m.studentId),
     lastSeenAt: m.student.user.lastSeenAt?.toISOString() ?? null,
+    username: m.student.user.username,
   }));
 }
 

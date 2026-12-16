@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { Loader2, X } from "lucide-react";
 import type { Lang } from "@empire/shared";
@@ -89,7 +90,8 @@ export function Modal({ open, onClose, title, children, wide, footer }: { open: 
     return () => window.removeEventListener("keydown", h);
   }, [open]);
   if (!open) return null;
-  return (
+  // Rendered into <body>: an animated/transformed ancestor would otherwise trap the fixed overlay inside the page.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-navy-950/70 p-0 backdrop-blur-sm sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={cx("flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-white/10 bg-panel shadow-2xl sm:rounded-2xl animate-in", wide === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg")}>
         <div className="flex items-center justify-between border-b border-white/8 px-5 py-3.5">
@@ -97,9 +99,10 @@ export function Modal({ open, onClose, title, children, wide, footer }: { open: 
           <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-white/8 hover:text-white" aria-label="close"><X className="size-5" /></button>
         </div>
         <div className="overflow-y-auto p-5">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-white/8 px-5 py-3">{footer}</div>}
+        {footer && <div className="flex justify-end gap-2 border-t border-white/8 px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

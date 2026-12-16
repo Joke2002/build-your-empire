@@ -4,7 +4,7 @@ import { closeSocket } from "../lib/socket";
 
 export type SessionUser =
   | { role: "TEACHER"; id: string; fullName: string; email: string; language: string }
-  | { role: "STUDENT"; id: string; fullName: string; avatar: string; classId: string; className: string };
+  | { role: "STUDENT"; id: string; fullName: string; avatar: string; classId: string; className: string; username?: string | null };
 
 interface AuthState {
   user: SessionUser | null;

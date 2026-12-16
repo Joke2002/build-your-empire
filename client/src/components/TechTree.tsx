@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, FlaskConical, Lock } from "lucide-react";
 import type { Localized } from "@empire/shared";
 import { useT } from "../i18n";
@@ -17,6 +17,9 @@ const CAT_COLOR: Record<string, string> = { ARCHITECTURE: "#5b8def", ENGINEERING
 export function TechTree({ techs, researchPoints, categories, onResearch, busyId }: { techs: TechNode[]; researchPoints: number; categories: Record<string, Localized>; onResearch: (id: string) => void; busyId?: string | null }) {
   const { t, loc } = useT();
   const byId = useMemo(() => new Map(techs.map((x) => [x.id, x])), [techs]);
+  const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 700px)").matches);
+  useEffect(() => { const m = matchMedia("(max-width: 700px)"); const h = () => setNarrow(m.matches); m.addEventListener("change", h); return () => m.removeEventListener("change", h); }, []);
+  if (narrow) return <TechList techs={techs} researchPoints={researchPoints} categories={categories} onResearch={onResearch} busyId={busyId} byId={byId} />;
   const cols = Math.max(...techs.map((x) => x.col)) + 1, rows = Math.max(...techs.map((x) => x.row)) + 1;
   const W = cols * COL_W, H = rows * ROW_H + 30;
   const pos = (n: TechNode) => ({ x: n.col * COL_W + (COL_W - NODE_W) / 2, y: 30 + n.row * ROW_H });
@@ -59,6 +62,43 @@ export function TechTree({ techs, researchPoints, categories, onResearch, busyId
           })}
         </div>
       </div>
+    </div>
+  );
+}
+
+
+/** Phone layout: categories stacked vertically, technologies listed by tier with their requirements. */
+function TechList({ techs, researchPoints, categories, onResearch, busyId, byId }: { techs: TechNode[]; researchPoints: number; categories: Record<string, Localized>; onResearch: (id: string) => void; busyId?: string | null; byId: Map<string, TechNode> }) {
+  const { t, loc } = useT();
+  const cats = [...new Set(techs.map((x) => x.category))];
+  return (
+    <div className="space-y-4" data-testid="tech-list">
+      <div className="sticky top-0 z-10 -mx-5 -mt-5 flex items-center gap-2 bg-panel px-5 py-3 text-sm text-violet-200"><FlaskConical className="size-4" /> {t("research")}: <b className="text-white">{fmt(researchPoints)}</b></div>
+      {cats.map((c) => (
+        <section key={c}>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide" style={{ color: CAT_COLOR[c] }}>{loc(categories[c])}</h3>
+          <div className="space-y-2">
+            {techs.filter((x) => x.category === c).sort((a, b) => a.tier - b.tier).map((n) => (
+              <div key={n.id} data-testid={`tech-${n.id}`} className={cx("rounded-xl p-3 ring-1", n.unlocked ? "bg-violet-500/15 ring-violet-300/40" : n.available ? "bg-emerald-500/10 ring-emerald-300/50" : "bg-white/[.04] ring-white/10")}>
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-white">{n.unlocked ? <CheckCircle2 className="size-4 shrink-0 text-violet-300" /> : !n.available && <Lock className="size-3.5 shrink-0 text-slate-500" />}{loc(n.name)}</div>
+                    <div className="mt-0.5 text-xs text-slate-400">{loc(n.description)}</div>
+                  </div>
+                  {!n.unlocked && <Button size="sm" disabled={!n.available} loading={busyId === n.id} onClick={() => onResearch(n.id)}>{t("researchBtn")}</Button>}
+                </div>
+                {!n.unlocked && (
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                    {n.knowledge.map((k) => <span key={k.subject + k.minDifficulty} className={cx("rounded-full px-2 py-0.5", k.have >= k.count ? "bg-emerald-500/15 text-emerald-300" : "bg-white/8 text-slate-300")}>{t(`s.${k.subject}`)}{k.minDifficulty && k.minDifficulty !== "BEGINNER" ? ` (${t(`d.${k.minDifficulty}`)}+)` : ""}: {k.have}/{k.count}</span>)}
+                    <span className={cx("rounded-full px-2 py-0.5", n.researchOk ? "bg-emerald-500/15 text-emerald-300" : "bg-white/8 text-slate-300")}>🔬 {fmt(n.researchCost)}</span>
+                    {n.prerequisites.map((p) => <span key={p} className={cx("rounded-full px-2 py-0.5", byId.get(p)?.unlocked ? "bg-emerald-500/15 text-emerald-300" : "bg-white/8 text-slate-300")}>{t("prerequisites")}: {loc(byId.get(p)?.name)}</span>)}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }
