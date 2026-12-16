@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen, Building2, ChevronDown, Coins, Construction, Cpu, FlaskConical, Landmark, LogOut, Menu as MenuIcon, Package, RotateCw,
+  BookOpen, Building2, Check, ChevronDown, Coins, Construction, Cpu, FlaskConical, Landmark, LogOut, Menu as MenuIcon, Package, RotateCw,
   Settings, Sparkles, Target, Trees, Trophy, Users, X,
 } from "lucide-react";
 import {
@@ -56,6 +56,9 @@ export default function Game() {
   const [territory, setTerritory] = useState<TerritoryDTO | null>(null);
   const [demolish, setDemolish] = useState(false);
   const [floaters, setFloaters] = useState<{ id: number; text: string }[]>([]);
+  const confirmRef = useRef<(() => void) | null>(null);
+  const [candidate, setCandidate] = useState<{ valid: boolean } | null>(null);
+  const touch = useMemo(() => matchMedia("(pointer: coarse)").matches, []);
   const [questionsOpen, setQuestionsOpen] = useState(() => window.innerWidth >= 640);
 
   const apply = useCallback((s: GameState) => {
@@ -135,6 +138,8 @@ export default function Game() {
           onSelect={(id) => { setSelected(id); if (id) setTool(null); }}
           labels={{ unlockFor: (c) => t("unlockFor", { cost: fmt(c) }) }}
           onTerritory={setTerritory}
+          confirmRef={confirmRef}
+          onCandidate={setCandidate}
           onPlace={async (x, z, rotation) => {
             if (mode.kind !== "place") return;
             const def = byId.get(mode.defId)!;
@@ -185,10 +190,12 @@ export default function Game() {
 
       {/* ───── Mode hint ───── */}
       {mode.kind !== "view" && (
-        <div className="hud-panel absolute bottom-[5.5rem] left-1/2 z-20 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-full py-1.5 pl-4 pr-1.5 text-sm text-slate-200 animate-in">
-          <span className="hidden sm:inline">{mode.kind === "road" ? t("roadHint") : mode.kind === "move" ? t("moveHint") : t("placeHint")}</span>
-          {mode.kind === "place" && <span className="sm:hidden">{loc(byId.get(mode.defId)?.name)}</span>}
-          {(mode.kind === "place" || mode.kind === "move") && <Button size="sm" variant="secondary" onClick={() => setMode({ ...mode, rotation: (mode.rotation + 1) % 4 })}><RotateCw className="size-4" /></Button>}
+        <div className="hud-panel absolute bottom-[5.5rem] left-1/2 z-20 flex w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-2xl py-1.5 pl-4 pr-1.5 text-sm text-slate-200 animate-in sm:w-auto sm:max-w-[calc(100%-1rem)] sm:rounded-full">
+          <span className="flex-1 text-xs leading-snug sm:text-sm">{mode.kind === "road" ? t("roadHint") : touch ? (mode.kind === "move" ? t("moveTapHint") : t("tapHint")) : mode.kind === "move" ? t("moveHint") : t("placeHint")}</span>
+          {(mode.kind === "place" || mode.kind === "move") && <Button size="sm" variant="secondary" aria-label={t("rotate")} onClick={() => setMode({ ...mode, rotation: (mode.rotation + 1) % 4 })}><RotateCw className="size-4" /></Button>}
+          {(mode.kind === "place" || mode.kind === "move") && candidate && (
+            <Button size="sm" variant="gold" disabled={!candidate.valid || busy} aria-label={t("confirmPlace")} data-testid="confirm-place" onClick={() => confirmRef.current?.()}><Check className="size-4" /></Button>
+          )}
           <Button size="sm" variant="danger" onClick={() => setMode({ kind: "view" })}><X className="size-4" /></Button>
         </div>
       )}

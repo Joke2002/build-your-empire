@@ -28,6 +28,10 @@ export interface CitySceneProps {
   onRoads?: (tiles: { x: number; z: number }[]) => void;
   onTerritory?: (t: TerritoryDTO) => void;
   labels?: { unlockFor: (cost: number) => string };
+  /** Filled by the scene: places/moves at the current preview position (used by the ✓ button on phones). */
+  confirmRef?: React.MutableRefObject<(() => void) | null>;
+  /** Reports whether a preview position exists and is valid (null = no preview yet). */
+  onCandidate?: (c: { valid: boolean } | null) => void;
 }
 
 const SIZE = GRID_SIZE * TILE;
@@ -189,6 +193,28 @@ function Interaction(props: CitySceneProps & { controls: React.RefObject<MapCont
 
   const roadValid = (t: { x: number; z: number }) => validatePlacement({ x: t.x, z: t.z, w: 1, d: 1 }, others, unlocked) === null;
 
+  const anchorAt = (p: THREE.Vector3) => {
+    if (!activeDef) return null;
+    const [w, d] = footprintFor(activeDef.footprintW, activeDef.footprintD, rotation);
+    return anchorFromPointer(p, w, d);
+  };
+  const validAt = (a: { x: number; z: number } | null) =>
+    !!a && !!activeDef && validatePlacement(buildingRect({ ...a, rotation }, activeDef), others, unlocked, mode.kind === "move" ? mode.buildingId : undefined) === null;
+  const commit = (a: { x: number; z: number } | null) => {
+    if (!a || !validAt(a)) return false;
+    if (mode.kind === "place") onPlace?.(a.x, a.z, rotation);
+    else if (mode.kind === "move") onMove?.(mode.buildingId, a.x, a.z, rotation);
+    return true;
+  };
+
+  // Phones have no hover: expose "place at the preview" for the ✓ button and report the preview state.
+  const { confirmRef, onCandidate } = props;
+  useEffect(() => {
+    if (confirmRef) confirmRef.current = () => { commit(anchor); };
+  });
+  useEffect(() => { onCandidate?.(anchor ? { valid } : null); }, [anchor?.x, anchor?.z, valid, onCandidate]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setHover(null); }, [mode.kind, (mode as { defId?: string }).defId, (mode as { buildingId?: string }).buildingId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const onDown = (e: ThreeEvent<PointerEvent>) => {
     down.current = { x: e.clientX, y: e.clientY };
     if (mode.kind === "road" && !readOnly && (e.pointerType === "touch" || e.button === 0)) {
@@ -198,7 +224,7 @@ function Interaction(props: CitySceneProps & { controls: React.RefObject<MapCont
     }
   };
   const onMoveEvt = (e: ThreeEvent<PointerEvent>) => {
-    setHover(e.point.clone());
+    if (e.pointerType !== "touch" || painting) setHover(e.point.clone());
     if (painting) {
       const t = tileFromWorld(e.point);
       if (!painting.some((p) => p.x === t.x && p.z === t.z) && roadValid(t)) setPainting([...painting, t]);
@@ -213,15 +239,24 @@ function Interaction(props: CitySceneProps & { controls: React.RefObject<MapCont
       setPainting(null);
       return;
     }
-    if (moved > 6) return; // camera drag, not a click
-    if (mode.kind === "place" && anchor && valid) onPlace?.(anchor.x, anchor.z, rotation);
-    else if (mode.kind === "move" && anchor && valid) onMove?.(mode.buildingId, anchor.x, anchor.z, rotation);
-    else if (mode.kind === "view") onSelect?.(null);
+    if (moved > 8) return; // camera drag, not a tap/click
+    if (mode.kind === "place" || mode.kind === "move") {
+      const here = anchorAt(e.point);
+      if (e.pointerType === "touch") {
+        // Touch: first tap shows the preview there; tapping the same spot again (or ✓) confirms.
+        const prev = hover ? anchorAt(hover) : null;
+        if (prev && here && prev.x === here.x && prev.z === here.z) commit(here);
+        else setHover(e.point.clone());
+      } else {
+        setHover(e.point.clone());
+        commit(here);
+      }
+    } else if (mode.kind === "view") onSelect?.(null);
   };
 
   return (
     <group>
-      <mesh rotation-x={-Math.PI / 2} position={[0, 0.01, 0]} onPointerDown={onDown} onPointerMove={onMoveEvt} onPointerUp={onUp} onPointerLeave={() => setHover(null)}>
+      <mesh rotation-x={-Math.PI / 2} position={[0, 0.01, 0]} onPointerDown={onDown} onPointerMove={onMoveEvt} onPointerUp={onUp} onPointerLeave={(e) => { if (e.pointerType !== "touch") setHover(null); }}>
         <planeGeometry args={[SIZE + 40, SIZE + 40]} />
         <meshBasicMaterial visible={false} />
       </mesh>
@@ -237,6 +272,17 @@ function Interaction(props: CitySceneProps & { controls: React.RefObject<MapCont
         </mesh>); })()}
       {painting && painting.length > 0 && <Roads tiles={painting} />}
     </group>
+  );
+}
+
+function SelectedRoad({ city, selectedId }: { city: CityDTO; selectedId?: string | null }) {
+  const r = city.buildings.find((b) => b.id === selectedId && b.definitionId === "road");
+  if (!r) return null;
+  return (
+    <mesh position={[(r.x + 0.5) * TILE - HALF, 0.1, (r.z + 0.5) * TILE - HALF]} rotation-x={-Math.PI / 2}>
+      <planeGeometry args={[TILE, TILE]} />
+      <meshBasicMaterial color="#5b8def" transparent opacity={0.55} depthWrite={false} />
+    </mesh>
   );
 }
 
@@ -289,7 +335,11 @@ export function CityScene(props: CitySceneProps) {
       />
       <CameraBounds controls={controls} />
       <Terrain territories={city.territories} onTerritory={props.onTerritory} readOnly={props.readOnly} unlockLabel={props.labels?.unlockFor} />
-      <Roads tiles={roadTiles} />
+      <Roads tiles={roadTiles} onTileClick={mode.kind === "view" ? (t) => {
+        const r = city.buildings.find((b) => b.x === t.x && b.z === t.z && ROAD_IDS.includes(b.definitionId));
+        if (r) onSelect?.(r.id);
+      } : undefined} />
+      <SelectedRoad city={city} selectedId={selectedId} />
       <Buildings buildings={city.buildings} defs={defs} quality={quality} onSelect={mode.kind === "view" ? (id) => onSelect?.(id) : undefined} selectedId={selectedId} hiddenId={hiddenId} />
       <Suspense fallback={null}>
         <Traffic tiles={roadTiles} count={high ? 14 : 5} />

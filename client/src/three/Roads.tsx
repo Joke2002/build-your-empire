@@ -19,7 +19,7 @@ export function roadMasks(tiles: RoadTile[]): Map<string, number> {
   return out;
 }
 
-function Instanced({ matrices, color, geometry, roughness = 0.9, receive = true }: { matrices: THREE.Matrix4[]; color: string; geometry: THREE.BufferGeometry; roughness?: number; receive?: boolean }) {
+function Instanced({ matrices, color, geometry, roughness = 0.9, receive = true, onClick }: { matrices: THREE.Matrix4[]; color: string; geometry: THREE.BufferGeometry; roughness?: number; receive?: boolean; onClick?: (index: number) => void }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   useLayoutEffect(() => {
     const m = ref.current;
@@ -31,7 +31,8 @@ function Instanced({ matrices, color, geometry, roughness = 0.9, receive = true 
   }, [matrices]);
   if (!matrices.length) return null;
   return (
-    <instancedMesh key={matrices.length} ref={ref} args={[geometry, undefined, matrices.length]} receiveShadow={receive}>
+    <instancedMesh key={matrices.length} ref={ref} args={[geometry, undefined, matrices.length]} receiveShadow={receive}
+      onClick={onClick ? (e) => { if (e.instanceId !== undefined) { e.stopPropagation(); onClick(e.instanceId); } } : undefined}>
       <meshStandardMaterial color={color} roughness={roughness} />
     </instancedMesh>
   );
@@ -41,7 +42,7 @@ function Instanced({ matrices, color, geometry, roughness = 0.9, receive = true 
  * Auto-tiling road network: each tile looks at its neighbours and gets asphalt,
  * sidewalks on unconnected sides, lane dashes on straights and zebra crossings at junctions.
  */
-export function Roads({ tiles }: { tiles: RoadTile[] }) {
+export function Roads({ tiles, onTileClick }: { tiles: RoadTile[]; onTileClick?: (t: RoadTile) => void }) {
   const geo = useMemo(() => ({
     asphalt: new THREE.BoxGeometry(TILE, 0.06, TILE),
     walk: new THREE.BoxGeometry(TILE, 0.12, 0.32),
@@ -83,7 +84,7 @@ export function Roads({ tiles }: { tiles: RoadTile[] }) {
 
   return (
     <group>
-      <Instanced matrices={asphalt} color="#3b3f46" geometry={geo.asphalt} />
+      <Instanced matrices={asphalt} color="#3b3f46" geometry={geo.asphalt} onClick={onTileClick ? (i) => onTileClick(tiles[i]) : undefined} />
       <Instanced matrices={walks} color="#c9c4b8" geometry={geo.walk} />
       <Instanced matrices={dashes} color="#f1f1e6" geometry={geo.dash} roughness={0.6} />
       <Instanced matrices={zebras} color="#f5f5f0" geometry={geo.zebra} roughness={0.6} />
