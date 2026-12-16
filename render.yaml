@@ -3,6 +3,7 @@
 databases:
   - name: empire-db
     plan: free
+    region: frankfurt
     databaseName: empire
     user: empire
 
@@ -11,6 +12,7 @@ services:
     name: build-your-empire
     runtime: node
     plan: free
+    region: frankfurt
     buildCommand: npm ci --include=dev && npm run build
     # Free plan has no pre-deploy step: migrations and definition seeding run on start (both are idempotent).
     startCommand: npm run db:migrate -w server && npm run db:seed -w server && npm run start -w server
