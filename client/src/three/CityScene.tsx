@@ -9,6 +9,7 @@ import { HALF, anchorFromPointer, tileFromWorld } from "./grid";
 import { Roads } from "./Roads";
 import { Pedestrians, Traffic, TrafficLights, useNetwork } from "./Traffic";
 import { Atmosphere } from "./Atmosphere";
+import { Life } from "./Life";
 import type { DayNight, Season } from "../store/catalog";
 
 export type CityMode =
@@ -36,6 +37,9 @@ export interface CitySceneProps {
   onCandidate?: (c: { valid: boolean } | null) => void;
   dayNight?: DayNight;
   season?: Season;
+  weather?: "auto" | "clear";
+  /** Active city event kind: a storm brings rain, a power outage switches the lights off. */
+  cityEvent?: string | null;
   /** The group project model shown north of the city (shared by the whole group). */
   landmark?: string | null;
 }
@@ -310,7 +314,8 @@ export function CityScene(props: CitySceneProps) {
       onPointerMissed={() => mode.kind === "view" && onSelect?.(null)}
       style={{ touchAction: "none" }}
     >
-      <Atmosphere high={high} dayNight={props.dayNight ?? "auto"} season={props.season ?? "summer"} />
+      <Atmosphere high={high} dayNight={props.dayNight ?? "auto"} season={props.season ?? "summer"} weatherMode={props.weather ?? "auto"} storm={props.cityEvent === "STORM"} outage={props.cityEvent === "POWER_OUTAGE"} />
+      <Suspense fallback={null}><Life city={city} defs={defs} high={high} landmark={props.landmark} season={props.season ?? "summer"} /></Suspense>
       <MapControls
         ref={controls}
         makeDefault

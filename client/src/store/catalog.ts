@@ -33,12 +33,15 @@ export type DayNight = "auto" | "day";
 export type SeasonPref = "auto" | "summer" | "autumn" | "winter";
 export type Season = Exclude<SeasonPref, "auto">;
 /** Day/night and season preference (device setting). */
-export const useAtmosPrefs = create<{ dayNight: DayNight; season: SeasonPref; set: (p: Partial<{ dayNight: DayNight; season: SeasonPref }>) => void }>((set) => ({
+export type WeatherPref = "auto" | "clear";
+export const useAtmosPrefs = create<{ dayNight: DayNight; season: SeasonPref; weather: WeatherPref; set: (p: Partial<{ dayNight: DayNight; season: SeasonPref; weather: WeatherPref }>) => void }>((set) => ({
   dayNight: (localStorage.getItem("bye.dayNight") as DayNight) ?? "auto",
   season: (localStorage.getItem("bye.season") as SeasonPref) ?? "auto",
+  weather: (localStorage.getItem("bye.weather") as WeatherPref) ?? "auto",
   set: (p) => {
     if (p.dayNight) localStorage.setItem("bye.dayNight", p.dayNight);
     if (p.season) localStorage.setItem("bye.season", p.season);
+    if (p.weather) localStorage.setItem("bye.weather", p.weather);
     set(p);
   },
 }));

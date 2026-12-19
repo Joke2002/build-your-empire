@@ -3,6 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Sky } from "@react-three/drei";
 import * as THREE from "three";
 import type { DayNight, Season } from "../store/catalog";
+import { updateWeather, weather } from "./weather";
 
 /** One in-game day lasts 6 minutes: long day, dusk, short night, dawn. */
 const DAY_SECONDS = 360;
@@ -16,7 +17,7 @@ function nightness(phase: number): number {
 }
 
 const DAY_BG = new THREE.Color("#a9d3f2"), NIGHT_BG = new THREE.Color("#0b1530");
-const DAY_FOG = new THREE.Color("#c4e0f5"), NIGHT_FOG = new THREE.Color("#101b38");
+const DAY_FOG = new THREE.Color("#c4e0f5"), NIGHT_FOG = new THREE.Color("#101b38"), RAIN_BG = new THREE.Color("#8d9aa8");
 const SUN_DAY = new THREE.Color("#fff4e0"), SUN_DUSK = new THREE.Color("#ff9a5a"), MOON = new THREE.Color("#9fb4ff");
 const SKIP_EMISSIVE = new Set(["taillight"]);
 /** ?time=night / ?time=dusk in the address bar shows that time of day (for teachers' demos). */
@@ -32,7 +33,7 @@ const SEASON_COLORS: Record<Season, Record<string, string | null>> = {
  * Sky, sun/moon, fog and night lighting. At night windows, lamps and signs glow brighter
  * (their emissive strength is raised); in winter it snows and foliage turns white.
  */
-export function Atmosphere({ high, dayNight, season }: { high: boolean; dayNight: DayNight; season: Season }) {
+export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm = false, outage = false }: { high: boolean; dayNight: DayNight; season: Season; weatherMode?: "auto" | "clear"; storm?: boolean; outage?: boolean }) {
   const { scene } = useThree();
   const sun = useRef<THREE.DirectionalLight>(null);
   const hemi = useRef<THREE.HemisphereLight>(null);
@@ -70,6 +71,9 @@ export function Atmosphere({ high, dayNight, season }: { high: boolean; dayNight
     const t = clock.elapsedTime;
     const phase = forced ?? (dayNight === "day" ? 0.3 : ((t + DAY_SECONDS * 0.25) % DAY_SECONDS) / DAY_SECONDS);
     const n = nightness(phase);
+    updateWeather(t, weatherMode, storm);
+    weather.night = n;
+    const gloom = weather.clouds * 0.35 + weather.precip * 0.35; // overcast / rain darkens the day
     // sun path: rises in the east, sets in the west during the "day" part of the phase
     const dayT = Math.min(1, phase / 0.76);
     const ang = dayT * Math.PI;
@@ -78,13 +82,14 @@ export function Atmosphere({ high, dayNight, season }: { high: boolean; dayNight
       const dusk = Math.max(0, 1 - Math.abs(n - 0.35) * 3) * (n > 0 && n < 1 ? 1 : 0);
       sun.current.position.copy(n > 0.6 ? new THREE.Vector3(-60, 80, -30) : sunPos);
       sun.current.color.copy(SUN_DAY).lerp(SUN_DUSK, dusk).lerp(MOON, Math.max(0, n - 0.5) * 2);
-      sun.current.intensity = THREE.MathUtils.lerp(2.1, 0.35, n);
+      sun.current.intensity = THREE.MathUtils.lerp(2.1, 0.35, n) * (1 - gloom * 0.7);
     }
-    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(0.85, 0.28, n);
+    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(0.85, 0.28, n) * (1 - gloom * 0.25) + weather.flash * 2.5;
     const u = (sky.current?.material as THREE.ShaderMaterial | undefined)?.uniforms;
     if (u?.sunPosition) u.sunPosition.value.copy(sunPos);
-    if (sky.current) sky.current.visible = n < 0.97;
-    bg.copy(DAY_BG).lerp(NIGHT_BG, n); fogC.copy(DAY_FOG).lerp(NIGHT_FOG, n);
+    bg.copy(DAY_BG).lerp(RAIN_BG, gloom).lerp(NIGHT_BG, n); fogC.copy(DAY_FOG).lerp(RAIN_BG, gloom).lerp(NIGHT_FOG, n);
+    if (sky.current) sky.current.visible = n < 0.97 && gloom < 0.55;
+    if (scene.fog) (scene.fog as THREE.Fog).far = 380 - weather.precip * 200;
     if (scene.background instanceof THREE.Color) scene.background.copy(bg);
     if (scene.fog) (scene.fog as THREE.Fog).color.copy(fogC);
     // collect glowing materials every few seconds, then scale them with the night
@@ -101,7 +106,9 @@ export function Atmosphere({ high, dayNight, season }: { high: boolean; dayNight
       });
       glowing.current = [...new Set(list)];
     }
-    for (const m of glowing.current) m.emissiveIntensity = m.userData.baseEI * (1 + 2.6 * n);
+    // power outage: the city's lights go out
+    const glow = outage ? 0.05 : 1 + 2.6 * Math.max(n, gloom * 0.5);
+    for (const m of glowing.current) m.emissiveIntensity = m.userData.baseEI * glow;
   });
 
   return (
@@ -149,6 +156,7 @@ function Snow({ count }: { count: number }) {
     }
     a.needsUpdate = true;
   });
+  useFrame(() => { const m = ref.current?.material as THREE.PointsMaterial | undefined; if (m) m.opacity = 0.35 + 0.6 * weather.precip; });
   return (
     <points ref={ref} geometry={geo} frustumCulled={false}>
       <pointsMaterial color="#ffffff" size={0.35} sizeAttenuation transparent opacity={0.85} depthWrite={false} />

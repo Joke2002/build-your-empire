@@ -29,7 +29,9 @@ const TILE = 2;
 
 // ───────────────────────── Builder ─────────────────────────
 class Model {
-  constructor() { this.parts = new Map(); this.mats = new Map(); }
+  constructor() { this.parts = new Map(); this.mats = new Map(); this.markers = []; }
+  /** Invisible point the game animates: "smoke" (chimney top) or "jet" (fountain nozzle). */
+  marker(kind, x, y, z) { this.markers.push([kind, x, y, z]); }
   mat(key, color, o = {}) {
     if (!this.mats.has(key)) this.mats.set(key, new THREE.MeshStandardMaterial({ name: key, color: new THREE.Color(color), roughness: o.roughness ?? 0.8, metalness: o.metalness ?? 0, ...(o.emissive ? { emissive: new THREE.Color(o.emissive), emissiveIntensity: o.emissiveIntensity ?? 1 } : {}), transparent: !!o.opacity, opacity: o.opacity ?? 1, flatShading: o.flat ?? false }));
     return key;
@@ -63,6 +65,7 @@ class Model {
       const mesh = new THREE.Mesh(merged, this.mats.get(key)); mesh.name = `${name}_${key}`; mesh.castShadow = true; mesh.receiveShadow = true;
       root.add(mesh);
     }
+    this.markers.forEach(([kind, x, y, z], i) => { const o = new THREE.Object3D(); o.name = `${kind}_${i}`; o.position.set(x, y, z); root.add(o); });
     return root;
   }
 }
@@ -172,7 +175,7 @@ G.house = (M, P, W, D, o) => {
     M.gable(wall, w - 0.02, d - 0.02, (rt === "steep" ? 1.3 : 0.85) - 0.12, 0, 0.2 + h, -0.15);
   } else if (rt === "hip") M.hip(roof, w + 0.45, d + 0.45, 0.9, 0, 0.2 + h, -0.15);
   else { parapet(M, roof, w + 0.06, d + 0.06, 0.2 + h, 0.1, 0.18); M.box(roof, w, 0.06, d, 0, 0.2 + h, -0.15); }
-  if (o.chimney) M.box(M.mat("brick", "#8c4a36"), 0.3, 0.9, 0.3, w * 0.3, 0.2 + h + 0.3, -0.35);
+  if (o.chimney) { M.box(M.mat("brick", "#8c4a36"), 0.3, 0.9, 0.3, w * 0.3, 0.2 + h + 0.3, -0.35); M.marker("chimney", w * 0.3, 0.2 + h + 1.25, -0.35); }
   // porch, path, hedge, garden
   M.box(P.paving, 0.5, 0.04, D / 2 - d / 2 + 0.2, 0, 0.06, (D / 2 + (-0.15 + d / 2)) / 2);
   for (let i = -1; i <= 1; i += 2) M.box(P.leaf, 0.12, 0.3, D * 0.85, i * (W / 2 - 0.12), 0.06, 0);
@@ -383,6 +386,7 @@ G.factory = (M, P, W, D, o) => {
   facadeWindows(M, P, { w, d, x: -W * 0.08, z: -0.1, y0: 0.06, floors: 1, fh: h, ww: 0.6, wh: 0.5, spacing: 1.1, seed: 81, skipDoor: false });
   M.box(P.metal, 1.0, 1.0, 0.05, -W * 0.08, 0.06, -0.1 + d / 2 + 0.02); for (let i = 0; i < 6; i++) M.box(P.dark, 1.0, 0.02, 0.06, -W * 0.08, 0.16 + i * 0.16, -0.1 + d / 2 + 0.04);
   M.cyl(brick, 0.22, 0.3, h + 2.6, W / 2 - 0.5, 0.06, -D / 2 + 0.5, 14); M.cyl(P.dark, 0.25, 0.25, 0.15, W / 2 - 0.5, h + 2.5, -D / 2 + 0.5, 14);
+  M.marker("smoke", W / 2 - 0.5, h + 2.7, -D / 2 + 0.5);
   for (let i = 0; i < 2; i++) M.box(M.mat("stripe", "#d62828"), 0.47, 0.12, 0.47 * 0, W / 2 - 0.5, h + 1.8 + i * 0.4, -D / 2 + 0.5);
   if (o.silos) for (let i = 0; i < 3; i++) { M.cyl(P.metal, 0.35, 0.35, 2.4, -W / 2 + 0.5 + i * 0.8, 0.06, D / 2 - 0.6, 16); M.sphere(P.metal, 0.35, -W / 2 + 0.5 + i * 0.8, 2.46, D / 2 - 0.6, 16, 0.5); }
   for (let i = 0; i < 3; i++) M.box(M.mat("pallet", "#a0703f"), 0.35, 0.25, 0.35, W / 2 - 0.4, 0.06 + i * 0.25, D / 2 - 0.4 - (i % 2) * 0.05);
@@ -397,6 +401,7 @@ G.clean_factory = (M, P, W, D, o) => {
   M.box(P.glass, w * 0.7, h * 0.5, 0.05, w * 0.08, 0.3, -0.25 + d / 2 + 0.02);
   for (let i = 0; i < 6; i++) M.add(M.mat("solar", "#1d3557", { roughness: 0.2, metalness: 0.7 }), new THREE.BoxGeometry(w / 7, 0.03, d * 0.4), -w / 2 + (w / 6) * (i + 0.5), 0.2 + h, -0.4, 0, 0, 0);
   M.cyl(P.metal, 0.25, 0.25, 1.2, w / 2 - 0.4, 0.06 + h, -0.6, 14);
+  M.marker("steam", w / 2 - 0.4, 0.06 + h + 1.25, -0.6);
   M.box(P.asphalt, w, 0.02, D * 0.25, 0, 0.06, D * 0.36); M.box(accent, 0.8, 0.5, 0.45, -w / 4, 0.06, D * 0.36); // delivery van
   M.box(P.glass, 0.25, 0.25, 0.46, -w / 4 + 0.3, 0.3, D * 0.36);
 };
@@ -448,6 +453,7 @@ G.power_plant = (M, P, W, D) => {
   const pts = []; for (let i = 0; i <= 12; i++) { const t = i / 12; pts.push(new THREE.Vector2(1.1 - 0.45 * Math.sin(t * Math.PI * 0.85) , t * 3.2)); }
   M.add(cool, new THREE.LatheGeometry(pts, 28), -1.2, 0.06, -1.0); M.add(stripe, new THREE.CylinderGeometry(0.88, 0.9, 0.15, 28, 1, true), -1.2, 2.6, -1.0);
   M.box(wall, 2.0, 1.6, 1.4, 1.4, 0.06, -0.6); M.cyl(wall, 0.15, 0.2, 3.4, 2.1, 0.06, -1.3, 12);
+  M.marker("steam", -1.2, 3.3, -1.0); M.marker("smoke", 2.1, 3.5, -1.3);
   for (let i = 0; i < 3; i++) { M.box(P.dark, 0.5, 0.8, 0.5, -1.6 + i * 0.7, 0.06, 1.8); M.box(P.metal, 0.06, 0.3, 0.6, -1.6 + i * 0.7, 0.86, 1.8); }
   for (let i = 0; i < 3; i++) M.cyl(P.metal, 0.03, 0.03, 2.0, 0.4 + i * 1.1, 0.06, 0.9, 6);
   M.box(P.metal, 2.4, 0.03, 0.03, 1.5, 1.9, 0.9);
@@ -504,6 +510,7 @@ G.fountain = (M, P, W, D) => {
   M.cyl(P.white, 0.85, 0.9, 0.25, 0, 0.06, 0, 24); M.cyl(P.water, 0.75, 0.75, 0.26, 0, 0.07, 0, 24);
   M.cyl(P.white, 0.12, 0.16, 0.8, 0, 0.06, 0, 12); M.cyl(P.white, 0.4, 0.3, 0.08, 0, 0.8, 0, 16); M.cyl(P.water, 0.35, 0.35, 0.09, 0, 0.81, 0, 16);
   M.add(M.mat("spray", "#cfe9ff", { opacity: 0.6, roughness: 0.1 }), new THREE.ConeGeometry(0.15, 0.6, 10), 0, 1.15, 0);
+  M.marker("jet", 0, 0.9, 0);
 };
 
 G.stadium = (M, P, W, D) => {
@@ -663,6 +670,7 @@ G.yurt = (M, P, W, D) => {
   horse(M, 1.35, 0.9, -0.5); M.cyl(wood, 0.03, 0.03, 0.8, 1.15, 0.06, 1.45, 6);
   tree(M, P, -1.5, 1.4, 0.7, 1); person(M, 0.6, 1.5, 0.3, "#c1121f");
   M.cyl(P.dark, 0.12, 0.1, 0.18, 1.2, 0.06, -1.3, 10); // kazan
+  M.marker("chimney", 1.2, 0.3, -1.3); M.marker("chimney", -0.2, 1.62, -0.2);
 };
 
 G.garage_house = (M, P, W, D) => {
@@ -934,7 +942,7 @@ function alaToo(stage) {
   for (let i = 0; i < 3; i++) M.box(stone, 4 - i * 0.6, 0.12, 4 - i * 0.6, 0, 0.12 + i * 0.12, 0);
   if (stage >= 2) for (const s of [-1, 1]) {
     M.cyl(granite, 1.1, 1.15, 0.35, s * 3.5, 0.12, 2.6, 28); M.cyl(P.water, 1.0, 1.0, 0.36, s * 3.5, 0.12, 2.6, 28);
-    M.cyl(granite, 0.12, 0.18, 0.9, s * 3.5, 0.46, 2.6, 12); M.add(M.mat("spray", "#cfe8ff", { opacity: 0.6, roughness: 0.05 }), new THREE.ConeGeometry(0.35, 0.8, 12), s * 3.5, 1.6, 2.6, 0, Math.PI);
+    M.cyl(granite, 0.12, 0.18, 0.9, s * 3.5, 0.46, 2.6, 12); M.marker("jet", s * 3.5, 1.36, 2.6);
   }
   if (stage >= 3) {
     M.cyl(P.metal, 0.06, 0.08, 6.5, 3.8, 0.12, -3.8, 10);

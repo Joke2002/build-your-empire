@@ -166,7 +166,7 @@ export default function Game() {
       <div className="absolute inset-0" data-testid="city-canvas">
         <CityScene
           city={city} defs={byId} quality={quality} mode={mode} selectedId={selected}
-          dayNight={atmos.dayNight} season={currentSeason(atmos.season)} landmark={landmark}
+          dayNight={atmos.dayNight} season={currentSeason(atmos.season)} landmark={landmark} weather={atmos.weather} cityEvent={state.event?.kind ?? null}
           onSelect={(id) => { setSelected(id); if (id) setTool(null); }}
           labels={{ unlockFor: (c) => t("unlockFor", { cost: fmt(c) }) }}
           onTerritory={setTerritory}
@@ -363,6 +363,8 @@ export default function Game() {
           <div className="space-y-1.5"><div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-slate-400"><Settings className="size-3.5" /> {t("graphics")}</div>
             <Select value={quality} onChange={(e) => setQuality(e.target.value as "low" | "high")}><option value="high">{t("high")}</option><option value="low">{t("low")}</option></Select></div>
           <div className="grid grid-cols-2 gap-3">
+            <div className="col-span-2 space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("weatherLabel")}</div>
+              <Select value={atmos.weather} onChange={(e) => atmos.set({ weather: e.target.value as "auto" | "clear" })} data-testid="weather"><option value="auto">{t("weatherAuto")}</option><option value="clear">{t("weatherClear")}</option></Select></div>
             <div className="space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("dayNight")}</div>
               <Select value={atmos.dayNight} onChange={(e) => atmos.set({ dayNight: e.target.value as "auto" | "day" })} data-testid="daynight"><option value="auto">{t("dnAuto")}</option><option value="day">{t("dnDay")}</option></Select></div>
             <div className="space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("season")}</div>

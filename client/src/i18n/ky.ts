@@ -514,4 +514,7 @@ export const ky: Dict = {
   "answeredCol": "Жооп берди",
   "finishedAtCol": "Бүттү",
   "err.NOT_DUE_FOR_REVIEW": "Бул суроону кайталоо убакыты азырынча келе элек",
+  "weatherLabel": "Аба ырайы",
+  "weatherAuto": "Өзгөрүп турат (жамгыр, булут, шамал)",
+  "weatherClear": "Дайыма ачык",
 };

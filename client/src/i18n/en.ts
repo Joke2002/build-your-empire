@@ -525,6 +525,9 @@ export const en = {
   "answeredCol": "Answered",
   "finishedAtCol": "Finished",
   "err.NOT_DUE_FOR_REVIEW": "This question is not due for review yet",
+  "weatherLabel": "Weather",
+  "weatherAuto": "Changes (rain, clouds, wind)",
+  "weatherClear": "Always clear",
 } as const;
 
 export type Dict = Record<keyof typeof en, string>;

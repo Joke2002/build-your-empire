@@ -514,4 +514,7 @@ export const ru: Dict = {
   "answeredCol": "Ответил",
   "finishedAtCol": "Завершил",
   "err.NOT_DUE_FOR_REVIEW": "Этот вопрос пока не нужно повторять",
+  "weatherLabel": "Погода",
+  "weatherAuto": "Меняется (дождь, облака, ветер)",
+  "weatherClear": "Всегда ясно",
 };
