@@ -2,7 +2,7 @@ import {
   CHUNK_SIZE, GRID_SIZE, ROAD_IDS, STARTER_CHUNK, buildingRect, demolishRefund, levelMultiplier,
   territoryCost, upgradeCost, validatePlacement, type CityDTO, type EconomyConfig, type FootprintRect,
 } from "@empire/shared";
-import { isUniqueViolation, prisma, transaction, type Tx } from "../db.js";
+import { isUniqueViolation, prisma, studentTransaction, type Tx } from "../db.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/http.js";
 import { getDefinitions } from "./definitions.js";
 import { applyGold, applyResearch, economyForStudent, lockWallet, type LockedWallet } from "./economy.js";
@@ -38,13 +38,18 @@ export async function createCityForStudent(tx: Tx, studentId: string, cityName: 
 // ─────────────────────────── Reading ───────────────────────────
 
 export async function loadCity(studentId: string, tx: Tx | typeof prisma = prisma): Promise<CityDTO> {
+  return (await loadCityWithStats(studentId, tx)).city;
+}
+
+/** City plus its computed stats (one stats pass instead of two). */
+export async function loadCityWithStats(studentId: string, tx: Tx | typeof prisma = prisma) {
   const city = await tx.city.findUnique({
     where: { studentId },
     include: { buildings: { orderBy: { placedAt: "asc" } }, territories: { orderBy: [{ cx: "asc" }, { cz: "asc" }] } },
   });
   if (!city) throw notFound("CITY_NOT_FOUND");
   const stats = await computeStats(tx as Tx, studentId);
-  return {
+  const dto: CityDTO = {
     id: city.id,
     name: city.name,
     level: city.level,
@@ -56,6 +61,7 @@ export async function loadCity(studentId: string, tx: Tx | typeof prisma = prism
     incomePerHour: stats.incomePerHour,
     researchPerHour: stats.researchPerHour,
   };
+  return { city: dto, stats };
 }
 
 // ─────────────────────────── Passive income ───────────────────────────
@@ -111,7 +117,7 @@ function assertPlacement(rect: FootprintRect, others: { id: string; rect: Footpr
 
 /** Runs a city mutation with the wallet locked, then refreshes progression. */
 async function mutate<T>(studentId: string, fn: (tx: Tx, wallet: LockedWallet, economy: EconomyConfig) => Promise<T>): Promise<CityMutationResult<T>> {
-  return transaction(async (tx) => {
+  return studentTransaction(studentId, async (tx) => {
     const { economy, classId } = await economyForStudent(studentId, tx);
     const wallet = await lockWallet(tx, studentId);
     await collectPassiveIncome(tx, studentId, wallet, economy);
@@ -234,6 +240,24 @@ export async function unlockTerritory(studentId: string, territoryId: string) {
 /** Touch: collects passive income and refreshes progression. */
 export async function syncStudent(studentId: string) {
   return mutate(studentId, async () => null);
+}
+
+/**
+ * Same as syncStudent but skipped when the student was synced moments ago: the game polls
+ * /state after reconnects and teachers open city views often, and every sync is a write
+ * transaction. Returns null when skipped.
+ */
+const lastSync = new Map<string, number>();
+export async function syncStudentThrottled(studentId: string, minIntervalMs = 20_000) {
+  const now = Date.now();
+  if (now - (lastSync.get(studentId) ?? 0) < minIntervalMs) {
+    // Still sync when passive income is due (cheap single-row check).
+    const c = await prisma.city.findUnique({ where: { studentId }, select: { lastIncomeAt: true } });
+    if (!c || now - c.lastIncomeAt.getTime() < 120_000) return null;
+  }
+  lastSync.set(studentId, now);
+  if (lastSync.size > 5000) for (const [k, v] of lastSync) if (now - v > 600_000) lastSync.delete(k);
+  return syncStudent(studentId);
 }
 
 export { levelMultiplier };

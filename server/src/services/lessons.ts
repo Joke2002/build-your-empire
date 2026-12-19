@@ -1,6 +1,6 @@
 import { DIFFICULTY_RANK, EV, STREAK_LENGTH, type AnswerResult, type PublicQuestion } from "@empire/shared";
 import type { Lesson } from "../generated/prisma/client.js";
-import { isUniqueViolation, prisma, transaction } from "../db.js";
+import { isUniqueViolation, prisma, studentTransaction } from "../db.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/http.js";
 import { emitTo, rooms } from "../realtime.js";
 import { collectPassiveIncome } from "./city.js";
@@ -71,36 +71,108 @@ export async function studentLessonView(studentId: string): Promise<StudentLesso
   };
 }
 
-/** Practice mode: next unanswered question from the class quizzes (or the teacher's bank). */
-export async function nextPracticeQuestion(studentId: string, subject?: string): Promise<PublicQuestion | null> {
+/**
+ * Practice mode: next unanswered question for this group — from the tests given to the group
+ * and the teacher's courses taught in it. Falls back to the teacher's whole bank when the
+ * teacher has not organised anything yet (older classes).
+ */
+export async function nextPracticeQuestion(studentId: string, courseId?: string): Promise<PublicQuestion | null> {
   const { classId, teacherId, economy } = await economyForStudent(studentId);
-  const quizzes = await prisma.quiz.findMany({ where: { classId }, select: { id: true } });
+  const [assigned, courses] = await Promise.all([
+    prisma.quizAssignment.findMany({ where: { classId }, select: { quizId: true } }),
+    prisma.courseClass.findMany({ where: { classId }, select: { courseId: true } }),
+  ]);
+  const legacy = assigned.length ? [] : await prisma.quiz.findMany({ where: { classId }, select: { id: true } });
+  const quizIds = [...assigned.map((a) => a.quizId), ...legacy.map((q) => q.id)];
+  const courseIds = courses.map((c) => c.courseId);
   const answered = await prisma.studentAnswer.findMany({ where: { studentId, contextKey: "practice" }, select: { questionId: true } });
+  const scope = quizIds.length || courseIds.length
+    ? { OR: [...(quizIds.length ? [{ quizQuestions: { some: { quizId: { in: quizIds } } } }] : []), ...(courseIds.length ? [{ courseId: { in: courseIds } }] : [])] }
+    : {};
   const where = {
     archived: false,
     teacherId,
     id: { notIn: answered.map((a) => a.questionId) },
-    ...(subject ? { subject: subject as never } : {}),
-    ...(quizzes.length ? { quizQuestions: { some: { quizId: { in: quizzes.map((q) => q.id) } } } } : {}),
+    ...(courseId ? { courseId } : {}),
+    ...scope,
   };
   const count = await prisma.question.count({ where });
   if (!count) return null;
-  const q = await prisma.question.findFirst({ where, include: { options: true }, skip: Math.floor(Math.random() * count), orderBy: [{ difficulty: "asc" }, { id: "asc" }] });
+  const q = await prisma.question.findFirst({ where, include: { options: true, course: { select: { name: true } } }, skip: Math.floor(Math.random() * count), orderBy: [{ difficulty: "asc" }, { id: "asc" }] });
   return q ? toPublicQuestion(q, economy, studentId) : null;
+}
+
+// ─────────────────────────── Tests given to the student's group ───────────────────────────
+
+async function activeAssignment(studentId: string, assignmentId: string) {
+  const { classId } = await economyForStudent(studentId);
+  const a = await prisma.quizAssignment.findFirst({
+    where: { id: assignmentId, classId },
+    include: { quiz: { include: { course: { select: { name: true, color: true } }, questions: { orderBy: { position: "asc" }, where: { question: { archived: false } }, include: { question: { include: { options: true, course: { select: { name: true } } } } } } } } },
+  });
+  if (!a) throw notFound("TEST_NOT_FOUND");
+  return a;
+}
+
+/** Tests the teacher gave to the student's group, with the student's progress. */
+export async function studentTests(studentId: string) {
+  const { classId } = await economyForStudent(studentId);
+  const list = await prisma.quizAssignment.findMany({
+    where: { classId, active: true },
+    include: { quiz: { select: { id: true, title: true, description: true, course: { select: { name: true, color: true } }, _count: { select: { questions: { where: { question: { archived: false } } } } } } } },
+    orderBy: { assignedAt: "desc" },
+  });
+  const progress = list.length ? await prisma.studentAnswer.groupBy({ by: ["assignmentId", "isCorrect"], where: { studentId, assignmentId: { in: list.map((a) => a.id) } }, _count: true }) : [];
+  return list.map((a) => {
+    const mine = progress.filter((p) => p.assignmentId === a.id);
+    const answered = mine.reduce((s, p) => s + p._count, 0);
+    const total = a.quiz._count.questions;
+    return {
+      id: a.id, title: a.quiz.title, description: a.quiz.description, courseName: a.quiz.course?.name ?? null, courseColor: a.quiz.course?.color ?? null,
+      total, answered, correct: mine.find((p) => p.isCorrect)?._count ?? 0, done: total > 0 && answered >= total,
+      assignedAt: a.assignedAt, dueAt: a.dueAt,
+    };
+  });
+}
+
+/** Next unanswered question of a test (in the teacher's order) plus progress. */
+export async function studentTestView(studentId: string, assignmentId: string) {
+  const a = await activeAssignment(studentId, assignmentId);
+  const { economy } = await economyForStudent(studentId);
+  const answers = await prisma.studentAnswer.findMany({ where: { studentId, assignmentId: a.id }, select: { questionId: true, isCorrect: true, goldAwarded: true } });
+  const done = new Set(answers.map((x) => x.questionId));
+  const questions = a.quiz.questions.map((x) => x.question);
+  const next = a.active ? questions.find((q) => !done.has(q.id)) : undefined;
+  return {
+    id: a.id, title: a.quiz.title, description: a.quiz.description, courseName: a.quiz.course?.name ?? null, active: a.active,
+    total: questions.length, answered: answers.length, correct: answers.filter((x) => x.isCorrect).length, gold: answers.reduce((s, x) => s + x.goldAwarded, 0),
+    index: next ? questions.indexOf(next) + 1 : questions.length,
+    question: next ? toPublicQuestion(next, economy, studentId + a.id) : null,
+  };
 }
 
 /**
  * Validates and records an answer. Answers are graded on the server only; the unique
  * (student, question, context) constraint guarantees a single reward per question per context.
  */
-export async function submitAnswer(studentId: string, input: { questionId: string; lessonId?: string; answer: unknown }): Promise<AnswerResult & { classId: string; lessonId: string | null }> {
+export async function submitAnswer(studentId: string, input: { questionId: string; lessonId?: string; assignmentId?: string; answer: unknown }): Promise<AnswerResult & { classId: string; lessonId: string | null }> {
   const { classId, teacherId, economy } = await economyForStudent(studentId);
   const q = await prisma.question.findFirst({ where: { id: input.questionId, teacherId, archived: false }, include: { options: true } });
   if (!q) throw notFound("QUESTION_NOT_FOUND");
 
   let contextKey = "practice";
   let lessonId: string | null = null;
-  if (input.lessonId) {
+  let assignmentId: string | null = null;
+  if (input.assignmentId) {
+    const a = await prisma.quizAssignment.findFirst({ where: { id: input.assignmentId, classId }, select: { id: true, active: true, dueAt: true, quizId: true } });
+    if (!a) throw notFound("TEST_NOT_FOUND");
+    if (!a.active) throw badRequest("TEST_CLOSED", "The teacher closed this test");
+    if (a.dueAt && Date.now() > a.dueAt.getTime() + GRACE_MS) throw badRequest("TEST_CLOSED", "The deadline has passed");
+    const inQuiz = await prisma.quizQuestion.findUnique({ where: { quizId_questionId: { quizId: a.quizId, questionId: q.id } } });
+    if (!inQuiz) throw forbidden("QUESTION_NOT_ASSIGNED");
+    contextKey = `test:${a.id}`;
+    assignmentId = a.id;
+  } else if (input.lessonId) {
     const lesson = await prisma.lesson.findFirst({ where: { id: input.lessonId, classId } });
     if (!lesson) throw notFound("LESSON_NOT_FOUND");
     if (lesson.status !== "RUNNING") throw badRequest("LESSON_NOT_RUNNING");
@@ -118,14 +190,14 @@ export async function submitAnswer(studentId: string, input: { questionId: strin
   const research = correct ? economy.researchPerCorrect[q.difficulty] : 0;
 
   try {
-    const out = await transaction(async (tx) => {
+    const out = await studentTransaction(studentId, async (tx) => {
       const wallet = await lockWallet(tx, studentId);
-      await tx.studentAnswer.create({ data: { studentId, questionId: q.id, lessonId, contextKey, answer: (input.answer === undefined || input.answer === null ? "" : input.answer) as never, isCorrect: correct, goldAwarded: reward } });
+      await tx.studentAnswer.create({ data: { studentId, questionId: q.id, lessonId, assignmentId, contextKey, answer: (input.answer === undefined || input.answer === null ? "" : input.answer) as never, isCorrect: correct, goldAwarded: reward } });
       const profile = await tx.studentProfile.findUniqueOrThrow({ where: { id: studentId }, select: { currentStreak: true, bestStreak: true } });
       const streak = correct ? profile.currentStreak + 1 : 0;
       await tx.studentProfile.update({ where: { id: studentId }, data: { currentStreak: streak, bestStreak: Math.max(profile.bestStreak, streak) } });
       let streakBonus = 0;
-      if (reward > 0) await applyGold(tx, wallet, studentId, reward, "QUESTION_REWARD", `Correct answer (${q.subject}, ${q.difficulty})`, { questionId: q.id });
+      if (reward > 0) await applyGold(tx, wallet, studentId, reward, "QUESTION_REWARD", `Correct answer (${q.difficulty})`, { questionId: q.id });
       if (correct && streak > 0 && streak % STREAK_LENGTH === 0 && economy.streakBonus > 0) {
         streakBonus = economy.streakBonus;
         await applyGold(tx, wallet, studentId, streakBonus, "STREAK_BONUS", `${streak} correct answers in a row`, { questionId: q.id });
@@ -135,7 +207,7 @@ export async function submitAnswer(studentId: string, input: { questionId: strin
       const progress = await refreshProgress(tx, studentId, wallet, economy);
       return { wallet, streak, streakBonus, progress };
     });
-    emitTo(rooms.classTeachers(classId), EV.ANSWER_SUBMITTED, { studentId, questionId: q.id, lessonId, correct, gold: reward + out.streakBonus });
+    emitTo(rooms.classTeachers(classId), EV.ANSWER_SUBMITTED, { studentId, questionId: q.id, lessonId, assignmentId, correct, gold: reward + out.streakBonus });
     if (reward + out.streakBonus > 0) emitTo(rooms.classTeachers(classId), EV.GOLD_AWARDED, { studentId, amount: reward + out.streakBonus, balance: out.wallet.gold });
     await emitStudentProgress(studentId, classId, out.wallet, out.progress);
     return {

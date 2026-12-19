@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Coins, Eye, FlaskConical, KeyRound, Pencil, Star, Trash2, Users } from "lucide-react";
-import { EV, SUBJECTS, type CityDTO, type Localized } from "@empire/shared";
+import { EV, type CityDTO, type Localized } from "@empire/shared";
 import { BuildingPanel } from "../../components/BuildingPanel";
 import { AvatarImg, Badge, Button, Card, ConfirmDialog, Field, Input, Modal, PageLoader, cx, fmt, toast } from "../../components/ui";
 import { useT } from "../../i18n";
@@ -17,7 +17,7 @@ interface CityView {
   class: { id: string; name: string; allowTeacherCityEdits: boolean; demolishRefundPercent: number };
   city: CityDTO;
   wallet: { gold: number; researchPoints: number; totalEarned: number };
-  education: { totalAnswers: number; correctAnswers: number; accuracy: number | null; bySubject: Record<string, number> };
+  education: { totalAnswers: number; correctAnswers: number; accuracy: number | null; byCourse: { course: string | null; color: string | null; total: number; correct: number }[] };
   technologies: { id: string; name: Localized; category: string; unlockedAt: string }[];
   achievements: { id: string; icon: string; title: Localized; unlockedAt: string }[];
   recentTransactions: { id: string; amount: number; type: string; reason: string; createdAt: string }[];
@@ -29,6 +29,8 @@ interface CityView {
  */
 export function StudentCity() {
   const { id } = useParams();
+  const nav = useNavigate();
+  const from = (useLocation().state as { from?: string } | null)?.from;
   const { t, loc, err } = useT();
   const { byId, load, catalog } = useCatalog();
   const quality = useQuality((s) => s.quality);
@@ -51,29 +53,41 @@ export function StudentCity() {
     const watch = () => s.emit(EV.WATCH_CITY, id);
     watch();
     s.on("connect", watch);
-    const refresh = (p: { studentId?: string; id?: string }) => { if ((p.studentId ?? p.id) === id) reload(); };
+    // Many quick changes by the student → one reload.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = (p: { studentId?: string; id?: string }) => {
+      if ((p.studentId ?? p.id) !== id) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => reload(), 1200);
+    };
     s.on(EV.CITY_UPDATED, refresh);
     s.on(EV.STUDENT_UPDATED, refresh);
-    return () => { s.emit(EV.UNWATCH_CITY, id); s.off("connect", watch); s.off(EV.CITY_UPDATED, refresh); s.off(EV.STUDENT_UPDATED, refresh); };
+    return () => { clearTimeout(timer); s.emit(EV.UNWATCH_CITY, id); s.off("connect", watch); s.off(EV.CITY_UPDATED, refresh); s.off(EV.STUDENT_UPDATED, refresh); };
   }, [id, reload]);
 
-  if (error) return <div className="space-y-4"><Link to="/teacher/students"><Button variant="secondary"><ArrowLeft className="size-4" /> {t("backToStudents")}</Button></Link><Card className="p-6 text-rose-200">{err(error)}</Card></div>;
+  if (error) return <div className="space-y-4"><Button variant="secondary" onClick={() => nav(from ?? "/teacher/students")}><ArrowLeft className="size-4" /> {t("back")}</Button><Card className="p-6 text-rose-200">{err(error)}</Card></div>;
   if (!data || !catalog) return <PageLoader />;
 
   const b = data.city.buildings.find((x) => x.id === selected);
   const def = b ? byId.get(b.definitionId) : undefined;
-  const canEdit = edit && data.class.allowTeacherCityEdits;
+  const canEdit = edit;
+  // Back goes where the teacher came from (the group page, the students list…), else to the student's group.
+  const backTo = from ?? `/teacher/classes/${data.class.id}`;
+  const backLabel = backTo.startsWith("/teacher/students") ? t("backToStudents") : backTo.startsWith("/teacher/classes/") ? t("backToClass") : t("back");
   const levelName = catalog.cityLevels.find((l) => l.level === data.city.level)?.name;
-  const maxSubject = Math.max(1, ...Object.values(data.education.bySubject));
+  const maxCourse = Math.max(1, ...data.education.byCourse.map((c) => c.total));
 
   const mutate = async (fn: () => Promise<unknown>) => { try { await fn(); await reload(); } catch (e) { toast(err(e), "error"); } };
 
   return (
     <div className="animate-in space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link to="/teacher/students"><Button variant="secondary" data-testid="back-to-students"><ArrowLeft className="size-4" /> {t("backToStudents")}</Button></Link>
+        <Button variant="secondary" data-testid="back-to-students" onClick={() => nav(backTo)}><ArrowLeft className="size-4" /> {backLabel}</Button>
         <div className="flex flex-wrap gap-2">
-          {data.class.allowTeacherCityEdits && <Button variant={edit ? "gold" : "secondary"} onClick={() => { setEdit(!edit); setMode({ kind: "view" }); }}>{edit ? <Pencil className="size-4" /> : <Eye className="size-4" />} {edit ? t("editMode") : t("inspectMode")}</Button>}
+          <div className="inline-flex rounded-xl border border-white/10 bg-white/5 p-0.5" role="group" data-testid="city-mode">
+            <button onClick={() => { setEdit(false); setMode({ kind: "view" }); }} className={cx("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium", !edit ? "bg-accent text-white" : "text-slate-300")}><Eye className="size-4" /> {t("viewMode")}</button>
+            <button onClick={() => { setEdit(true); setMode({ kind: "view" }); }} className={cx("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium", edit ? "bg-amber-400 text-amber-950" : "text-slate-300")} data-testid="city-edit-mode"><Pencil className="size-4" /> {t("editMode")}</button>
+          </div>
           <Button variant="secondary" onClick={() => setGoldOpen(true)} aria-label={t("giveGold")}><Coins className="size-4" /> <span className="hidden sm:inline">{t("giveGold")}</span></Button>
           <Button variant="secondary" onClick={() => setEditOpen(true)} data-testid="city-edit-student"><Pencil className="size-4" /> <span className="hidden sm:inline">{t("edit")}</span></Button>
           <Button variant="secondary" onClick={async () => { try { const r = await api<{ password: string; username: string | null }>(`/teacher/students/${id}/reset-password`, { method: "POST" }); setCreds({ fullName: data.student.fullName, ...r }); } catch (e) { toast(err(e), "error"); } }} aria-label={t("resetPassword")}><KeyRound className="size-4" /> <span className="hidden sm:inline">{t("resetPassword")}</span></Button>
@@ -108,7 +122,7 @@ export function StudentCity() {
             labels={{ unlockFor: (c) => t("unlockFor", { cost: fmt(c) }) }}
             onMove={(bid, x, z, rotation) => mutate(async () => { await api(`/teacher/students/${id}/buildings/${bid}`, { method: "PATCH", body: { x, z, rotation } }); setMode({ kind: "view" }); })}
           />
-          <div className={cx("pointer-events-none absolute left-3 top-3 rounded-full px-3 py-1 text-xs font-medium backdrop-blur", canEdit ? "bg-amber-500/80 text-amber-950" : "bg-navy-900/80 text-slate-200")}>{canEdit ? t("editMode") : t("inspectMode")}</div>
+          <div className={cx("pointer-events-none absolute left-3 right-3 top-3 w-fit max-w-[calc(100%-1.5rem)] rounded-full px-3 py-1 text-xs font-medium backdrop-blur", canEdit ? "bg-amber-500/85 text-amber-950" : "bg-navy-900/80 text-slate-200")}>{canEdit ? t("editModeHint") : t("inspectMode")}</div>
           {b && def && (
             <div className="absolute bottom-3 left-3 right-3 sm:right-auto">
               <BuildingPanel b={b} def={def} refundPercent={data.class.demolishRefundPercent} readOnly={!canEdit} onClose={() => setSelected(null)}
@@ -128,10 +142,11 @@ export function StudentCity() {
               <div className="rounded-xl bg-white/5 p-2"><div className="text-lg font-semibold text-amber-300">{data.education.accuracy ?? "—"}{data.education.accuracy !== null && "%"}</div><div className="text-[11px] text-slate-400">{t("accuracy")}</div></div>
             </div>
             <div className="mt-4 space-y-2">
-              <div className="text-xs uppercase tracking-wide text-slate-500">{t("bySubject")}</div>
-              {SUBJECTS.map((s) => (
-                <div key={s} className="grid grid-cols-[110px_1fr_28px] items-center gap-2 text-xs">
-                  <span className="truncate text-slate-300">{t(`s.${s}`)}</span><Bar value={data.education.bySubject[s] ?? 0} max={maxSubject} /><span className="text-right tabular-nums text-slate-400">{data.education.bySubject[s] ?? 0}</span>
+              <div className="text-xs uppercase tracking-wide text-slate-500">{t("byCourse")}</div>
+              {!data.education.byCourse.length && <div className="text-xs text-slate-500">{t("none")}</div>}
+              {data.education.byCourse.map((c) => (
+                <div key={c.course ?? "-"} className="grid grid-cols-[110px_1fr_44px] items-center gap-2 text-xs" title={`${c.correct}/${c.total}`}>
+                  <span className="truncate text-slate-300">{c.course ?? t("noCourse")}</span><Bar value={c.total} max={maxCourse} /><span className="text-right tabular-nums text-slate-400">{c.correct}/{c.total}</span>
                 </div>
               ))}
             </div>
@@ -164,7 +179,7 @@ export function StudentCity() {
       {editOpen && <StudentEditModal student={{ id: data.student.id, fullName: data.student.fullName, username: data.student.username, avatar: data.student.avatar, classId: data.class.id, level: data.city.level, gold: data.wallet.gold, buildingCount: 0, techCount: 0, correctCount: 0, online: data.student.online, lastSeenAt: data.student.lastSeenAt }} classes={classes.data ?? []} onClose={() => setEditOpen(false)} onSaved={() => reload()} />}
       <GoldModal open={goldOpen} onClose={() => setGoldOpen(false)} studentId={id!} onDone={reload} />
       <ConfirmDialog open={remove} onClose={() => setRemove(false)} danger title={t("removeStudent")} message={t("removeStudentConfirm")} requireText={data.student.fullName}
-        onConfirm={async () => { await api(`/teacher/students/${id}`, { method: "DELETE" }); location.assign("/teacher/students"); }} />
+        onConfirm={async () => { await api(`/teacher/students/${id}`, { method: "DELETE" }); nav(backTo, { replace: true }); }} />
       <ConfirmDialog open={demolish} onClose={() => setDemolish(false)} danger title={t("demolish")} message={def ? loc(def.name) : ""}
         onConfirm={() => mutate(async () => { await api(`/teacher/students/${id}/buildings/${selected}`, { method: "DELETE" }); setSelected(null); })} />
     </div>

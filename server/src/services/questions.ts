@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { EconomyConfig, PublicQuestion } from "@empire/shared";
 import type { Question, QuestionOption } from "../generated/prisma/client.js";
 
-export type QuestionWithOptions = Question & { options: QuestionOption[] };
+export type QuestionWithOptions = Question & { options: QuestionOption[]; course?: { name: string } | null };
 
 function seededShuffle<T>(arr: T[], seed: string): T[] {
   const out = [...arr];
@@ -27,6 +27,7 @@ export function toPublicQuestion(q: QuestionWithOptions, economy: EconomyConfig,
     id: q.id,
     type: q.type,
     subject: q.subject,
+    courseName: q.course?.name ?? null,
     difficulty: q.difficulty,
     prompt: q.prompt,
     codeSnippet: q.codeSnippet,

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Play, QrCode, RefreshCw, Settings2, Square, Trash2, Users } from "lucide-react";
 import { DIFFICULTIES, type EconomyConfig, type StudentCardDTO } from "@empire/shared";
-import { Badge, Button, Card, ConfirmDialog, Empty, Field, Input, Modal, PageLoader, Textarea, cx, toast } from "../../components/ui";
+import { Badge, Button, Card, ConfirmDialog, Empty, Field, Input, Modal, PageLoader, Textarea, toast } from "../../components/ui";
 import { useT } from "../../i18n";
 import { api } from "../../lib/api";
 import { PageHeader, StudentCard, useApi, useLiveStudents } from "./shared";
@@ -167,10 +167,6 @@ function ClassSettings({ open, onClose, data, onSaved }: { open: boolean; onClos
           <Field label={t("className")}><Input value={form.name} onChange={(x) => setForm({ ...form, name: x.target.value })} /></Field>
           <Field label={t("description")}><Input value={form.description} onChange={(x) => setForm({ ...form, description: x.target.value })} /></Field>
         </div>
-        <label className={cx("flex items-start gap-3 rounded-xl p-3 ring-1", form.allowTeacherCityEdits ? "bg-amber-400/10 ring-amber-300/30" : "bg-white/5 ring-white/10")}>
-          <input type="checkbox" className="mt-1 size-4 accent-accent" checked={form.allowTeacherCityEdits} onChange={(x) => setForm({ ...form, allowTeacherCityEdits: x.target.checked })} />
-          <span><span className="block text-sm font-medium text-white">{t("allowTeacherEdits")}</span><span className="text-xs text-slate-400">{t("allowTeacherEditsHint")}</span></span>
-        </label>
         <div>
           <h3 className="mb-3 text-sm font-semibold text-white">{t("economy")} — {t("rewards")}</h3>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

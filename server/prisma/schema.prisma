@@ -112,7 +112,34 @@ model TeacherProfile {
   classes   Class[]
   questions Question[]
   quizzes   Quiz[]
+  courses   Course[]
   createdAt DateTime   @default(now())
+}
+
+/// A subject the teacher teaches ("Нагрузка"), e.g. "Python программалоо", and the groups it is taught in.
+model Course {
+  id          String         @id @default(uuid())
+  teacherId   String
+  teacher     TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  name        String
+  description String         @default("")
+  color       String         @default("#4f8cff")
+  createdAt   DateTime       @default(now())
+  classes     CourseClass[]
+  questions   Question[]
+  quizzes     Quiz[]
+
+  @@index([teacherId])
+}
+
+model CourseClass {
+  courseId String
+  course   Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  classId  String
+  class    Class  @relation(fields: [classId], references: [id], onDelete: Cascade)
+
+  @@id([courseId, classId])
+  @@index([classId])
 }
 
 model StudentProfile {
@@ -150,6 +177,8 @@ model Class {
   sessions              ClassroomSession[]
   lessons               Lesson[]
   quizzes               Quiz[]
+  courses               CourseClass[]
+  assignments           QuizAssignment[]
 
   @@index([teacherId])
 }
@@ -209,7 +238,9 @@ model Question {
   teacherId     String
   teacher       TeacherProfile   @relation(fields: [teacherId], references: [id], onDelete: Cascade)
   type          QuestionType
-  subject       Subject
+  subject       Subject          @default(CS)
+  courseId      String?
+  course        Course?          @relation(fields: [courseId], references: [id], onDelete: SetNull)
   difficulty    Difficulty
   prompt        String
   codeSnippet   String?
@@ -227,6 +258,7 @@ model Question {
   answers       StudentAnswer[]
 
   @@index([teacherId, subject, difficulty])
+  @@index([courseId])
 }
 
 model QuestionOption {
@@ -242,17 +274,39 @@ model QuestionOption {
 }
 
 model Quiz {
-  id        String         @id @default(uuid())
-  teacherId String
-  teacher   TeacherProfile @relation(fields: [teacherId], references: [id], onDelete: Cascade)
-  classId   String?
-  class     Class?         @relation(fields: [classId], references: [id], onDelete: SetNull)
-  title     String
-  createdAt DateTime       @default(now())
-  questions QuizQuestion[]
-  lessons   Lesson[]
+  id          String           @id @default(uuid())
+  teacherId   String
+  teacher     TeacherProfile   @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  /// Legacy single class (kept for old data); assignments are the source of truth now.
+  classId     String?
+  class       Class?           @relation(fields: [classId], references: [id], onDelete: SetNull)
+  courseId    String?
+  course      Course?          @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  title       String
+  description String           @default("")
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @default(now()) @updatedAt
+  questions   QuizQuestion[]
+  lessons     Lesson[]
+  assignments QuizAssignment[]
 
   @@index([teacherId])
+}
+
+/// A saved test given to a group. The same test can be given to several groups, now or later.
+model QuizAssignment {
+  id         String          @id @default(uuid())
+  quizId     String
+  quiz       Quiz            @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  classId    String
+  class      Class           @relation(fields: [classId], references: [id], onDelete: Cascade)
+  active     Boolean         @default(true)
+  assignedAt DateTime        @default(now())
+  dueAt      DateTime?
+  answers    StudentAnswer[]
+
+  @@unique([quizId, classId])
+  @@index([classId])
 }
 
 model QuizQuestion {
@@ -273,7 +327,9 @@ model StudentAnswer {
   question    Question       @relation(fields: [questionId], references: [id], onDelete: Cascade)
   lessonId    String?
   lesson      Lesson?        @relation(fields: [lessonId], references: [id], onDelete: SetNull)
-  /// "lesson:<id>:<round>" or "practice" — one rewarded attempt per context (prevents double rewards).
+  assignmentId String?
+  assignment  QuizAssignment? @relation(fields: [assignmentId], references: [id], onDelete: SetNull)
+  /// "lesson:<id>:<round>", "test:<assignmentId>" or "practice" — one rewarded attempt per context (prevents double rewards).
   contextKey  String
   answer      Json
   isCorrect   Boolean
@@ -282,6 +338,7 @@ model StudentAnswer {
 
   @@unique([studentId, questionId, contextKey])
   @@index([lessonId])
+  @@index([assignmentId])
   @@index([studentId, answeredAt])
 }
 

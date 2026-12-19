@@ -169,8 +169,8 @@ export interface AchievementSeed { id: string; icon: string; title: Localized; d
 export const ACHIEVEMENTS: AchievementSeed[] = [
   { id: "first_building", icon: "🏠", title: L("First Building", "Первое здание", "Биринчи имарат"), description: L("Place your first purchased building.", "Постройте первое купленное здание.", "Биринчи сатып алынган имаратты куруңуз.") },
   { id: "gold_1000", icon: "💰", title: L("First 1000 Gold", "Первые 1000 золота", "Биринчи 1000 алтын"), description: L("Earn 1000 gold in total.", "Заработайте всего 1000 золота.", "Жалпы 1000 алтын табыңыз.") },
-  { id: "math_master", icon: "📐", title: L("Mathematics Master", "Мастер математики", "Математика чебери"), description: L("Answer 20 math questions correctly.", "20 верных ответов по математике.", "Математикадан 20 туура жооп.") },
-  { id: "logic_expert", icon: "🧩", title: L("Logic Expert", "Эксперт логики", "Логика эксперти"), description: L("Answer 15 logic questions correctly.", "15 верных ответов по логике.", "Логикадан 15 туура жооп.") },
+  { id: "math_master", icon: "📐", title: L("Knowledge Master", "Мастер знаний", "Билим чебери"), description: L("Answer 20 questions correctly.", "Дайте 20 верных ответов.", "20 суроого туура жооп бериңиз.") },
+  { id: "logic_expert", icon: "🧩", title: L("Expert", "Эксперт", "Эксперт"), description: L("Answer 15 intermediate-or-harder questions correctly.", "15 верных ответов на вопросы среднего уровня и выше.", "Орто жана андан оор 15 суроого туура жооп.") },
   { id: "tech_pioneer", icon: "🔬", title: L("Technology Pioneer", "Пионер технологий", "Технология пионери"), description: L("Unlock 3 technologies.", "Откройте 3 технологии.", "3 технология ачыңыз.") },
   { id: "city_architect", icon: "🏗️", title: L("City Architect", "Архитектор города", "Шаар архитектору"), description: L("Own 15 buildings.", "Имейте 15 зданий.", "15 имаратка ээ болуңуз.") },
   { id: "empire_builder", icon: "👑", title: L("Empire Builder", "Строитель империи", "Империя куруучу"), description: L("Reach the Future Empire level.", "Достигните уровня «Империя будущего».", "«Келечек империясы» деңгээлине жетиңиз.") },

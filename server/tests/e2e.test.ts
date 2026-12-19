@@ -348,9 +348,13 @@ describe("15 Teacher opens the student's actual saved city", () => {
     expect(city2.body.city.buildings.some((b: any) => b.definitionId === "luxury_villa")).toBe(true);
   });
 
-  it("teacher inspection is read-only unless enabled for the class", async () => {
-    const r = await api().delete(`/api/teacher/students/${state.s1id}/buildings/${state.parkId}`).set(auth(state.teacher));
-    expect(r.status).toBe(403);
+  it("teacher can rearrange a student's city in edit mode (move/rotate), never buy for them", async () => {
+    const before = await prisma.studentBuilding.findUniqueOrThrow({ where: { id: state.parkId } });
+    const r = await api().patch(`/api/teacher/students/${state.s1id}/buildings/${state.parkId}`).set(auth(state.teacher)).send({ x: before.x, z: before.z, rotation: (before.rotation + 1) % 4 });
+    expect(r.status).toBe(200);
+    expect((await prisma.studentBuilding.findUniqueOrThrow({ where: { id: state.parkId } })).rotation).toBe((before.rotation + 1) % 4);
+    // There is no teacher endpoint that purchases buildings.
+    expect((await api().post(`/api/teacher/students/${state.s1id}/buildings`).set(auth(state.teacher)).send({ definitionId: "small_park", x: 20, z: 20, rotation: 0 })).status).toBe(404);
   });
 });
 
@@ -488,10 +492,84 @@ describe("Economy & progression", () => {
     const dash = await api().get("/api/teacher/dashboard").set(auth(state.teacher));
     expect(dash.body.totalStudents).toBe(10);
     const an = await api().get(`/api/teacher/classes/${state.classId}/stats`).set(auth(state.teacher));
-    expect(an.body.bySubject.length).toBeGreaterThan(0);
+    expect(an.body.byCourse.length).toBeGreaterThan(0);
   });
 
   it("deleting a class needs the class name as confirmation", async () => {
     expect((await api().delete(`/api/teacher/classes/${state.classId}`).set(auth(state.teacher)).send({ confirmName: "nope" })).status).toBe(400);
+  });
+});
+
+describe("Courses (teacher load), pasted tests and giving tests to groups", () => {
+  it("parses questions pasted from an AI chat", async () => {
+    const { parseQuestionsText } = await import("@empire/shared");
+    const r = parseQuestionsText(`**1. Кыргызстандын борбору?**\nА) Ош\nБ) Бишкек\nВ) Нарын\n**Жооп:** Б\n\n2. 6 * 7 = ?\nЖооп: 42\n\n3. Python компиляцияланган тил.\na) Туура  b) Туура эмес\nЖооп: b`);
+    expect(r.questions.map((q) => q.type)).toEqual(["MULTIPLE_CHOICE", "NUMERIC", "TRUE_FALSE"]);
+    expect(r.questions[0].options.find((o) => o.isCorrect)?.text).toBe("Бишкек");
+    expect(r.questions[1].answerKey.value).toBe(42);
+    expect(r.questions.every((q) => q.problems.length === 0)).toBe(true);
+  });
+
+  it("teacher creates a course for groups, a test from pasted questions, and gives it to a group", async () => {
+    const c = await api().post("/api/teacher/courses").set(auth(state.teacher)).send({ name: "Python программалоо", classIds: [state.classId] });
+    expect(c.status).toBe(201);
+    state.courseId = c.body.id;
+    const list = await api().get("/api/teacher/courses").set(auth(state.teacher));
+    expect(list.body.find((x: any) => x.id === state.courseId).classes[0].id).toBe(state.classId);
+    // A course of another teacher's class is rejected.
+    expect((await api().post("/api/teacher/courses").set(auth(state.teacher)).send({ name: "X course", classIds: ["nope"] })).status).toBe(404);
+
+    const bad = await api().post("/api/teacher/quizzes").set(auth(state.teacher)).send({ title: "Bad", courseId: state.courseId, newQuestions: [{ type: "MULTIPLE_CHOICE", difficulty: "BEGINNER", prompt: "No correct?", options: [{ text: "a" }, { text: "b" }] }] });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe("INVALID_QUESTION");
+
+    const r = await api().post("/api/teacher/quizzes").set(auth(state.teacher)).send({
+      title: "Python тест 1", courseId: state.courseId, classIds: [state.classId],
+      newQuestions: [
+        { type: "MULTIPLE_CHOICE", difficulty: "BEGINNER", prompt: "Тизме кайсы кашаа менен?", options: [{ text: "()" }, { text: "[]", isCorrect: true }, { text: "{}" }] },
+        { type: "NUMERIC", difficulty: "INTERMEDIATE", prompt: "len('salam') = ?", answerKey: { value: 5 } },
+      ],
+    });
+    expect(r.status).toBe(201);
+    state.quizId = r.body.id;
+    state.assignmentId = r.body.assignments[0].id;
+    const qs = await prisma.question.findMany({ where: { quizQuestions: { some: { quizId: state.quizId } } } });
+    expect(qs.every((q) => q.courseId === state.courseId)).toBe(true);
+  });
+
+  it("student sees the test, answers it once per question, and the teacher sees results", async () => {
+    const tests = await api().get("/api/play/tests").set(auth(state.s1));
+    const mine = tests.body.find((x: any) => x.id === state.assignmentId);
+    expect(mine).toMatchObject({ total: 2, answered: 0, courseName: "Python программалоо" });
+    for (let i = 0; i < 2; i++) {
+      const v = await api().get(`/api/play/tests/${state.assignmentId}`).set(auth(state.s1));
+      expect(v.body.question.courseName).toBe("Python программалоо");
+      const answer = await correctAnswerFor(v.body.question.id, v.body.question.options);
+      const a = await api().post("/api/play/answer").set(auth(state.s1)).send({ questionId: v.body.question.id, assignmentId: state.assignmentId, answer });
+      expect(a.status).toBe(200);
+      expect(a.body.correct).toBe(true);
+      const again = await api().post("/api/play/answer").set(auth(state.s1)).send({ questionId: v.body.question.id, assignmentId: state.assignmentId, answer });
+      expect(again.status).toBe(409);
+    }
+    const done = await api().get(`/api/play/tests/${state.assignmentId}`).set(auth(state.s1));
+    expect(done.body).toMatchObject({ total: 2, answered: 2, correct: 2, question: null });
+    const res = await api().get(`/api/teacher/assignments/${state.assignmentId}/results`).set(auth(state.teacher));
+    expect(res.body.students.find((s: any) => s.studentId === state.s1id)).toMatchObject({ answered: 2, correct: 2, score: 100 });
+    // Another student of another teacher cannot open this test.
+  });
+
+  it("a closed test cannot be answered; the saved test can be given again later", async () => {
+    await api().patch(`/api/teacher/assignments/${state.assignmentId}`).set(auth(state.teacher)).send({ active: false });
+    expect((await api().get("/api/play/tests").set(auth(state.s2))).body.some((x: any) => x.id === state.assignmentId)).toBe(false);
+    const v = await prisma.quizQuestion.findFirstOrThrow({ where: { quizId: state.quizId } });
+    const closed = await api().post("/api/play/answer").set(auth(state.s2)).send({ questionId: v.questionId, assignmentId: state.assignmentId, answer: "x" });
+    expect(closed.body.error).toBe("TEST_CLOSED");
+    const again = await api().post(`/api/teacher/quizzes/${state.quizId}/assign`).set(auth(state.teacher)).send({ classIds: [state.classId] });
+    expect(again.status).toBe(200);
+    expect(again.body.assignments[0].active).toBe(true);
+    const list = await api().get("/api/teacher/quizzes").set(auth(state.teacher));
+    const q = list.body.find((x: any) => x.id === state.quizId);
+    expect(q.questionCount).toBe(2);
+    expect(q.assignments[0]).toMatchObject({ finished: 1 });
   });
 });

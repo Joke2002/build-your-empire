@@ -13,6 +13,8 @@ const schema = z.object({
   /** Time zone that defines "today" for daily missions. */
   APP_TIMEZONE: z.string().default("Asia/Bishkek"),
   UPLOAD_DIR: z.string().default("uploads"),
+  /** Max PostgreSQL connections held by this process (Render free Postgres allows ~100 in total). */
+  DB_POOL_MAX: z.coerce.number().int().min(3).max(80).default(15),
 });
 
 const parsed = schema.safeParse(process.env);

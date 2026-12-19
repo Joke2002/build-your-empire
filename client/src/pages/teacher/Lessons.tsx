@@ -16,8 +16,10 @@ export function Lessons() {
   const { data, reload } = useApi<LessonRow[]>("/teacher/lessons");
   const classes = useApi<{ id: string; name: string }[]>("/teacher/classes");
   const quizzes = useApi<{ id: string; title: string }[]>("/teacher/quizzes");
-  const [f, setF] = useState({ classId: params.get("classId") ?? "", title: "", quizId: "", mode: "SAME", difficulty: "BEGINNER" });
+  const [f, setF] = useState({ classId: params.get("classId") ?? "", title: "", quizId: params.get("quizId") ?? "", mode: "SAME", difficulty: "BEGINNER" });
   const [busy, setBusy] = useState(false);
+  // Opened from a test ("run live"): use the test's title.
+  useEffect(() => { if (f.quizId && !f.title && quizzes.data) { const q = quizzes.data.find((x) => x.id === f.quizId); if (q) setF((x) => ({ ...x, title: q.title })); } }, [quizzes.data, f.quizId, f.title]);
   // With a single class there is nothing to choose.
   useEffect(() => { if (!f.classId && classes.data?.length === 1) setF((x) => ({ ...x, classId: classes.data![0].id })); }, [classes.data, f.classId]);
   const create = async () => {

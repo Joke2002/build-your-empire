@@ -1,17 +1,15 @@
 import { DIFFICULTY_RANK, type Difficulty, type KnowledgeRequirement } from "@empire/shared";
-import { isUniqueViolation, prisma, transaction, type Tx } from "../db.js";
+import { isUniqueViolation, prisma, studentTransaction, type Tx } from "../db.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/http.js";
 import { collectPassiveIncome } from "./city.js";
 import { applyResearch, economyForStudent, lockWallet } from "./economy.js";
 import { correctBySubject, refreshProgress } from "./progression.js";
 
+/** Correct answers in ANY course with at least the required difficulty (subjects are teacher-defined now). */
 function knowledgeProgress(req: KnowledgeRequirement, bySubject: Record<string, number>): number {
   const min = DIFFICULTY_RANK[req.minDifficulty ?? "BEGINNER"];
   return Object.entries(bySubject)
-    .filter(([k]) => {
-      const [s, d] = k.split(":");
-      return s === req.subject && DIFFICULTY_RANK[d as Difficulty] >= min;
-    })
+    .filter(([k]) => DIFFICULTY_RANK[k.split(":")[1] as Difficulty] >= min)
     .reduce((t, [, v]) => t + v, 0);
 }
 
@@ -24,7 +22,7 @@ export async function techTreeForStudent(studentId: string, tx: Tx | typeof pris
   ]);
   const ownedIds = new Set(owned.map((o) => o.techId));
   return defs.map((t) => {
-    const knowledge = (t.knowledge as unknown as KnowledgeRequirement[]).map((k) => ({ ...k, have: Math.min(k.count, knowledgeProgress(k, bySubject)) }));
+    const knowledge = (t.knowledge as unknown as KnowledgeRequirement[]).map((k) => ({ count: k.count, minDifficulty: k.minDifficulty ?? null, have: Math.min(k.count, knowledgeProgress(k, bySubject)) }));
     const prereqOk = t.prerequisites.every((p) => ownedIds.has(p));
     const knowledgeOk = knowledge.every((k) => k.have >= k.count);
     const researchOk = (wallet?.researchPoints ?? 0) >= t.researchCost;
@@ -41,7 +39,7 @@ export async function techTreeForStudent(studentId: string, tx: Tx | typeof pris
 /** Unlocks a technology after checking prerequisites, knowledge AND research points (server-side). */
 export async function researchTech(studentId: string, techId: string) {
   try {
-    return await transaction(async (tx) => {
+    return await studentTransaction(studentId, async (tx) => {
       const { economy, classId } = await economyForStudent(studentId, tx);
       const wallet = await lockWallet(tx, studentId);
       await collectPassiveIncome(tx, studentId, wallet, economy);

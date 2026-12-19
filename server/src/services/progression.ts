@@ -143,14 +143,14 @@ export async function refreshProgress(tx: Tx, studentId: string, wallet: LockedW
   const missing = ACHIEVEMENTS.filter((a) => !owned.has(a.id));
   if (missing.length) {
     const bySubject = await correctBySubject(tx, studentId);
-    const subjectTotal = (s: string) => Object.entries(bySubject).filter(([k]) => k.startsWith(s + ":")).reduce((t, [, v]) => t + v, 0);
+    const intermediatePlus = Object.entries(bySubject).filter(([k]) => !k.endsWith(":BEGINNER")).reduce((t, [, v]) => t + v, 0);
     const profile = await tx.studentProfile.findUnique({ where: { id: studentId }, select: { bestStreak: true } });
     const purchased = await tx.goldTransaction.count({ where: { studentId, type: "PURCHASE" } });
     const checks: Record<string, boolean> = {
       first_building: purchased > 0,
       gold_1000: stats.totalEarned >= 1000,
-      math_master: subjectTotal("MATH") >= 20,
-      logic_expert: subjectTotal("LOGIC") >= 15,
+      math_master: stats.correctAnswers >= 20,
+      logic_expert: intermediatePlus >= 15,
       tech_pioneer: stats.techs >= 3,
       city_architect: stats.buildings >= 15,
       empire_builder: cityLevel >= CITY_LEVELS.length,

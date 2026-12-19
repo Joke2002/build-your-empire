@@ -17,5 +17,9 @@ const shutdown = async () => {
   await prisma.$disconnect();
   process.exit(0);
 };
+// A stray rejected promise (e.g. a socket handler hitting a busy database) must never take the
+// whole server down for every student — log it and keep serving.
+process.on("unhandledRejection", (e) => console.error("unhandledRejection:", e));
+process.on("uncaughtException", (e) => console.error("uncaughtException:", e));
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);

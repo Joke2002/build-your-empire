@@ -28,7 +28,10 @@ export const QUESTION_TYPES: QuestionType[] = [
 export interface PublicQuestion {
   id: string;
   type: QuestionType;
+  /** @deprecated fixed subjects are replaced by teacher courses */
   subject: Subject;
+  /** Name of the teacher's course (subject) this question belongs to. */
+  courseName: string | null;
   difficulty: Difficulty;
   prompt: string;
   codeSnippet: string | null;

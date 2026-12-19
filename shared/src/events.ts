@@ -21,6 +21,8 @@ export const EV = {
   STUDENT_JOINED: "student:joined",
   MISSION_COMPLETED: "mission:completed",
   ACHIEVEMENT_UNLOCKED: "achievement:unlocked",
+  // tests given to a group
+  TESTS_CHANGED: "tests:changed",
   // client → server
   WATCH_CITY: "city:watch",
   UNWATCH_CITY: "city:unwatch",

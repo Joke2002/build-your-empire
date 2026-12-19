@@ -1,6 +1,7 @@
 import { EV, type StudentCardDTO } from "@empire/shared";
 import { prisma } from "../db.js";
 import { emitTo, isOnline, rooms } from "../realtime.js";
+import { keyedDebounce } from "../lib/concurrency.js";
 import type { LockedWallet } from "./economy.js";
 import type { ProgressEvents } from "./progression.js";
 
@@ -41,12 +42,25 @@ export async function studentCards(where: { classId?: string; classIds?: string[
   }));
 }
 
-/** Pushes wallet / card / mission / achievement / city updates after a committed change. */
-export async function emitStudentProgress(studentId: string, classId: string, wallet: LockedWallet, progress: ProgressEvents, cityChanged = false) {
+/** Teacher cards are refreshed at most once per second per student (fast builders send many changes). */
+const cardDebounce = keyedDebounce(1000);
+
+export function pushStudentCard(studentId: string, classId: string) {
+  cardDebounce(studentId, async () => {
+    const [card] = await studentCards({ studentId });
+    if (card) emitTo(rooms.classTeachers(card.classId ?? classId), EV.STUDENT_UPDATED, card);
+  });
+}
+
+/**
+ * Pushes wallet / card / mission / achievement / city updates after a committed change.
+ * `by` tells listeners who changed the city: the student's own client ignores its own changes
+ * (it already has the new state from the HTTP response), but reloads after a teacher edit.
+ */
+export async function emitStudentProgress(studentId: string, classId: string, wallet: LockedWallet, progress: ProgressEvents, cityChanged = false, by: "student" | "teacher" = "student") {
   emitTo(rooms.student(studentId), EV.WALLET_UPDATED, { gold: wallet.gold, researchPoints: wallet.researchPoints, totalEarned: wallet.totalEarned });
   for (const m of progress.missionsCompleted) emitTo(rooms.student(studentId), EV.MISSION_COMPLETED, m);
   for (const a of progress.achievements) emitTo(rooms.student(studentId), EV.ACHIEVEMENT_UNLOCKED, { id: a });
-  if (cityChanged || progress.levelUp) emitTo(rooms.city(studentId), EV.CITY_UPDATED, { studentId, levelUp: progress.levelUp ?? null });
-  const [card] = await studentCards({ studentId });
-  if (card) emitTo(rooms.classTeachers(classId), EV.STUDENT_UPDATED, card);
+  if (cityChanged || progress.levelUp) emitTo(rooms.city(studentId), EV.CITY_UPDATED, { studentId, levelUp: progress.levelUp ?? null, by });
+  pushStudentCard(studentId, classId);
 }

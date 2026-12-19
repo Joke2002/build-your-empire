@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Building2, CheckCircle2, Coins, FlaskConical, Star } from "lucide-react";
 import { EV, type StudentCardDTO } from "@empire/shared";
 import { AvatarImg, Card, cx, fmt } from "../../components/ui";
@@ -68,16 +68,23 @@ export function useLiveStudents(classIds: string[], initial: StudentCardDTO[] | 
   return [cards, setCards] as const;
 }
 
+/** Opens a student's city and remembers the page it was opened from (for the back button). */
+export function useOpenStudent() {
+  const nav = useNavigate();
+  const loc = useLocation();
+  return useCallback((id: string) => nav(`/teacher/students/${id}`, { state: { from: loc.pathname + loc.search } }), [nav, loc.pathname, loc.search]);
+}
+
 /** Visual profile card. Clicking opens the student's own saved 3D city. */
 export function StudentCard({ s, highlight }: { s: StudentCardDTO; highlight?: boolean }) {
   const { t } = useT();
-  const nav = useNavigate();
+  const open = useOpenStudent();
   return (
     <Card
       role="button"
       tabIndex={0}
-      onClick={() => nav(`/teacher/students/${s.id}`)}
-      onKeyDown={(e) => e.key === "Enter" && nav(`/teacher/students/${s.id}`)}
+      onClick={() => open(s.id)}
+      onKeyDown={(e) => e.key === "Enter" && open(s.id)}
       className={cx("group cursor-pointer p-4 transition hover:-translate-y-0.5 hover:border-accent/40 hover:bg-navy-800/90 focus-visible:outline-2 focus-visible:outline-accent", highlight && "ring-2 ring-amber-300/60")}
       data-testid="student-card"
     >

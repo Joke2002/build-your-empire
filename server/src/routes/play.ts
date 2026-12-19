@@ -1,19 +1,19 @@
 import { Router } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import { EV, GRID_SIZE, SUBJECTS, type Localized } from "@empire/shared";
+import { EV, GRID_SIZE, type Localized } from "@empire/shared";
 import { studentOnly } from "../auth/auth.js";
 import { prisma } from "../db.js";
 import { ah, parse } from "../lib/http.js";
 import { emitTo, rooms } from "../realtime.js";
 import {
-  demolishBuilding, loadCity, moveBuilding, placeRoads, purchaseBuilding, syncStudent, unlockTerritory, upgradeBuilding, type CityMutationResult,
+  demolishBuilding, loadCityWithStats, moveBuilding, placeRoads, purchaseBuilding, syncStudentThrottled, unlockTerritory, upgradeBuilding, type CityMutationResult,
 } from "../services/city.js";
 import { economyForStudent } from "../services/economy.js";
 import { leaderboard } from "../services/leaderboard.js";
-import { nextPracticeQuestion, studentLessonView, submitAnswer } from "../services/lessons.js";
+import { nextPracticeQuestion, studentLessonView, studentTestView, studentTests, submitAnswer } from "../services/lessons.js";
 import { emitStudentProgress } from "../services/notify.js";
-import { computeStats, dayKey } from "../services/progression.js";
+import { dayKey } from "../services/progression.js";
 import { researchTech, techTreeForStudent } from "../services/tech.js";
 
 export const playRouter = Router();
@@ -25,17 +25,16 @@ const coord = z.number().int().min(0).max(GRID_SIZE - 1);
 const rotation = z.number().int().min(0).max(3);
 
 async function stateFor(studentId: string) {
-  const [profile, wallet, city, missions, achievements, lesson] = await Promise.all([
+  const { economy } = await economyForStudent(studentId);
+  const [profile, wallet, { city, stats }, missions, achievements, techs] = await Promise.all([
     prisma.studentProfile.findUniqueOrThrow({ where: { id: studentId }, include: { membership: { include: { class: { select: { id: true, name: true } } } } } }),
     prisma.wallet.findUniqueOrThrow({ where: { studentId } }),
-    loadCity(studentId),
-    missionsFor(studentId),
+    loadCityWithStats(studentId),
+    missionsFor(studentId, economy),
     prisma.studentAchievement.findMany({ where: { studentId }, include: { achievement: true }, orderBy: { unlockedAt: "asc" } }),
-    studentLessonView(studentId),
+    prisma.studentTechnology.findMany({ where: { studentId }, select: { techId: true } }),
   ]);
-  const techs = await prisma.studentTechnology.findMany({ where: { studentId }, select: { techId: true } });
-  const { economy } = await economyForStudent(studentId);
-  const stats = await computeStats(prisma as never, studentId);
+  const lesson = await studentLessonView(studentId);
   return {
     profile: { id: profile.id, fullName: profile.fullName, avatar: profile.avatar, currentStreak: profile.currentStreak, bestStreak: profile.bestStreak, classId: profile.membership?.class.id, className: profile.membership?.class.name },
     wallet: { gold: wallet.gold, researchPoints: wallet.researchPoints, totalEarned: wallet.totalEarned },
@@ -50,13 +49,13 @@ async function stateFor(studentId: string) {
   };
 }
 
-async function missionsFor(studentId: string) {
+async function missionsFor(studentId: string, economyIn?: Awaited<ReturnType<typeof economyForStudent>>["economy"]) {
   const today = dayKey();
   const [missions, progress] = await Promise.all([
     prisma.mission.findMany({ where: { active: true }, orderBy: [{ type: "asc" }, { id: "asc" }] }),
     prisma.studentMission.findMany({ where: { studentId, OR: [{ periodKey: today }, { periodKey: "once" }] } }),
   ]);
-  const { economy } = await economyForStudent(studentId);
+  const economy = economyIn ?? (await economyForStudent(studentId)).economy;
   return missions.map((m) => {
     const p = progress.find((x) => x.missionId === m.id && x.periodKey === (m.type === "DAILY" ? today : "once"));
     return { id: m.id, type: m.type, title: m.title, description: m.description, target: (m.goal as { target: number }).target, progress: p?.progress ?? 0, completed: !!p?.completedAt, reward: m.reward ?? economy.missionReward };
@@ -72,9 +71,9 @@ async function afterCityChange(studentId: string, r: CityMutationResult, extraEv
 
 playRouter.get("/state", ah(async (req, res) => {
   const studentId = req.auth!.pid;
-  const r = await syncStudent(studentId); // passive income + progression are computed on the server
-  if (r.progress.levelUp || r.progress.missionsCompleted.length || r.progress.achievements.length) await emitStudentProgress(studentId, r.classId, r.wallet, r.progress);
-  res.json({ ...(await stateFor(studentId)), progress: r.progress });
+  const r = await syncStudentThrottled(studentId); // passive income + progression are computed on the server
+  if (r && (r.progress.levelUp || r.progress.missionsCompleted.length || r.progress.achievements.length)) await emitStudentProgress(studentId, r.classId, r.wallet, r.progress);
+  res.json({ ...(await stateFor(studentId)), progress: r?.progress ?? { missionsCompleted: [], achievements: [] } });
 }));
 
 // ───────────── City ─────────────
@@ -113,16 +112,20 @@ playRouter.post("/city/territories/:id/unlock", ah(async (req, res) => {
 
 // ───────────── Questions ─────────────
 playRouter.get("/practice", ah(async (req, res) => {
-  const q = parse(z.object({ subject: z.enum(SUBJECTS as [string, ...string[]]).optional() }), req.query);
-  res.json({ question: await nextPracticeQuestion(req.auth!.pid, q.subject) });
+  const q = parse(z.object({ courseId: z.string().max(60).optional() }), req.query);
+  res.json({ question: await nextPracticeQuestion(req.auth!.pid, q.courseId) });
 }));
+
+// ───────────── Tests given by the teacher ─────────────
+playRouter.get("/tests", ah(async (req, res) => res.json(await studentTests(req.auth!.pid))));
+playRouter.get("/tests/:id", ah(async (req, res) => res.json(await studentTestView(req.auth!.pid, req.params.id))));
 
 playRouter.get("/lesson", ah(async (req, res) => {
   res.json(await studentLessonView(req.auth!.pid));
 }));
 
 playRouter.post("/answer", ah(async (req, res) => {
-  const b = parse(z.object({ questionId: z.string().max(60), lessonId: z.string().max(60).optional(), answer: z.unknown() }), req.body);
+  const b = parse(z.object({ questionId: z.string().max(60), lessonId: z.string().max(60).optional(), assignmentId: z.string().max(60).optional(), answer: z.unknown() }), req.body);
   const { classId: _c, lessonId: _l, ...result } = await submitAnswer(req.auth!.pid, b);
   res.json(result);
 }));

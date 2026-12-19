@@ -37,7 +37,7 @@ export function QuestionCard({ q, deadline, onSubmit, result, busy, onNext, next
   return (
     <div className="space-y-4" data-testid="question-card">
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge tone="blue">{t(`s.${q.subject}`)}</Badge>
+        {q.courseName && <Badge tone="blue">{q.courseName}</Badge>}
         <Badge tone="violet">{t(`d.${q.difficulty}`)}</Badge>
         <Badge tone="amber"><Coins className="size-3" /> +{q.reward}</Badge>
         {left !== null && !done && <Badge tone={left <= 10 ? "rose" : "slate"}><Clock className="size-3" /> {t("timeLeft", { s: left })}</Badge>}

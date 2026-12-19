@@ -56,10 +56,10 @@ export function Leaderboard() {
 
 interface AnalyticsData {
   students: number;
-  bySubject: { subject: string; total: number; correct: number; accuracy: number }[];
+  byCourse: { course: string | null; color: string | null; total: number; correct: number; accuracy: number }[];
   byDifficulty: { difficulty: string; total: number; accuracy: number }[];
   perDay: { day: string; total: number; correct: number }[];
-  hardestQuestions: { id: string; prompt: string; subject: string; total: number; accuracy: number }[];
+  hardestQuestions: { id: string; prompt: string; course: string | null; total: number; accuracy: number }[];
 }
 
 export function Analytics() {
@@ -93,9 +93,9 @@ export function Analytics() {
             ) : <Empty>{t("noData")}</Empty>}
           </Card>
           <Card className="p-5">
-            <h3 className="mb-4 text-sm font-semibold text-white">{t("bySubjectAccuracy")}</h3>
-            <div className="space-y-3">{data.bySubject.length ? data.bySubject.map((s) => (
-              <div key={s.subject} className="grid grid-cols-[130px_1fr_90px] items-center gap-3 text-sm"><span className="truncate text-slate-300">{t(`s.${s.subject}`)}</span><Bar value={s.accuracy} color={s.accuracy >= 70 ? "bg-emerald-400" : s.accuracy >= 45 ? "bg-amber-400" : "bg-rose-400"} /><span className="text-right tabular-nums text-slate-400">{s.accuracy}% · {s.total}</span></div>
+            <h3 className="mb-4 text-sm font-semibold text-white">{t("byCourse")}</h3>
+            <div className="space-y-3">{data.byCourse.length ? data.byCourse.map((s) => (
+              <div key={s.course ?? "-"} className="grid grid-cols-[130px_1fr_90px] items-center gap-3 text-sm"><span className="flex min-w-0 items-center gap-1.5 truncate text-slate-300"><span className="size-2 shrink-0 rounded-full" style={{ background: s.color ?? "#64748b" }} />{s.course ?? t("noCourse")}</span><Bar value={s.accuracy} color={s.accuracy >= 70 ? "bg-emerald-400" : s.accuracy >= 45 ? "bg-amber-400" : "bg-rose-400"} /><span className="text-right tabular-nums text-slate-400">{s.accuracy}% · {s.total}</span></div>
             )) : <Empty>{t("noData")}</Empty>}</div>
           </Card>
           <Card className="p-5">
@@ -106,7 +106,7 @@ export function Analytics() {
           </Card>
           <Card className="p-5 lg:col-span-2">
             <h3 className="mb-3 text-sm font-semibold text-white">{t("hardestQuestions")}</h3>
-            {data.hardestQuestions.length ? <ul className="space-y-2">{data.hardestQuestions.map((q) => <li key={q.id} className="flex items-center justify-between gap-3 rounded-xl bg-white/[.03] px-3 py-2 text-sm"><span className="text-slate-200">{q.prompt}</span><span className="shrink-0 tabular-nums text-rose-300">{q.accuracy}% ({q.total})</span></li>)}</ul> : <Empty>{t("noData")}</Empty>}
+            {data.hardestQuestions.length ? <ul className="space-y-2">{data.hardestQuestions.map((q) => <li key={q.id} className="flex items-center justify-between gap-3 rounded-xl bg-white/[.03] px-3 py-2 text-sm"><span className="min-w-0 text-slate-200">{q.prompt}{q.course && <span className="ml-2 text-xs text-slate-500">· {q.course}</span>}</span><span className="shrink-0 tabular-nums text-rose-300">{q.accuracy}% ({q.total})</span></li>)}</ul> : <Empty>{t("noData")}</Empty>}
           </Card>
         </div>
       )}

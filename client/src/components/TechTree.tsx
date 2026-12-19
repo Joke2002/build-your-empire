@@ -6,7 +6,7 @@ import { Button, cx, fmt } from "./ui";
 
 export interface TechNode {
   id: string; category: string; tier: number; name: Localized; description: Localized; researchCost: number; prerequisites: string[];
-  col: number; row: number; knowledge: { subject: string; count: number; have: number; minDifficulty?: string }[];
+  col: number; row: number; knowledge: { count: number; have: number; minDifficulty?: string | null }[];
   unlocked: boolean; available: boolean; prereqOk: boolean; knowledgeOk: boolean; researchOk: boolean;
 }
 
@@ -52,7 +52,7 @@ export function TechTree({ techs, researchPoints, categories, onResearch, busyId
                 <div className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-400">{loc(n.description)}</div>
                 {!n.unlocked && (
                   <div className="mt-auto space-y-0.5 text-[11px]">
-                    {n.knowledge.map((k) => <div key={k.subject + k.minDifficulty} className={k.have >= k.count ? "text-emerald-300" : "text-slate-400"}>{t(`s.${k.subject}`)}{k.minDifficulty && k.minDifficulty !== "BEGINNER" ? ` (${t(`d.${k.minDifficulty}`)}+)` : ""}: {k.have}/{k.count}</div>)}
+                    {n.knowledge.map((k, i) => <div key={i} className={k.have >= k.count ? "text-emerald-300" : "text-slate-400"}>{knowledgeLabel(t, k)}: {k.have}/{k.count}</div>)}
                     <div className={n.researchOk ? "text-emerald-300" : "text-slate-400"}>{t("researchCost")}: {fmt(n.researchCost)}</div>
                   </div>
                 )}
@@ -89,7 +89,7 @@ function TechList({ techs, researchPoints, categories, onResearch, busyId, byId 
                 </div>
                 {!n.unlocked && (
                   <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-                    {n.knowledge.map((k) => <span key={k.subject + k.minDifficulty} className={cx("rounded-full px-2 py-0.5", k.have >= k.count ? "bg-emerald-500/15 text-emerald-300" : "bg-white/8 text-slate-300")}>{t(`s.${k.subject}`)}{k.minDifficulty && k.minDifficulty !== "BEGINNER" ? ` (${t(`d.${k.minDifficulty}`)}+)` : ""}: {k.have}/{k.count}</span>)}
+                    {n.knowledge.map((k, i) => <span key={i} className={cx("rounded-full px-2 py-0.5", k.have >= k.count ? "bg-emerald-500/15 text-emerald-300" : "bg-white/8 text-slate-300")}>{knowledgeLabel(t, k)}: {k.have}/{k.count}</span>)}
                     <span className={cx("rounded-full px-2 py-0.5", n.researchOk ? "bg-emerald-500/15 text-emerald-300" : "bg-white/8 text-slate-300")}>🔬 {fmt(n.researchCost)}</span>
                     {n.prerequisites.map((p) => <span key={p} className={cx("rounded-full px-2 py-0.5", byId.get(p)?.unlocked ? "bg-emerald-500/15 text-emerald-300" : "bg-white/8 text-slate-300")}>{t("prerequisites")}: {loc(byId.get(p)?.name)}</span>)}
                   </div>
@@ -101,4 +101,9 @@ function TechList({ techs, researchPoints, categories, onResearch, busyId, byId 
       ))}
     </div>
   );
+}
+
+/** "Correct answers" or "Correct answers (Intermediate+)" — any of the teacher's courses counts. */
+function knowledgeLabel(t: (k: string, p?: Record<string, string | number>) => string, k: { minDifficulty?: string | null }) {
+  return k.minDifficulty && k.minDifficulty !== "BEGINNER" ? `${t("correctAnswers")} (${t(`d.${k.minDifficulty}`)}+)` : t("correctAnswers");
 }

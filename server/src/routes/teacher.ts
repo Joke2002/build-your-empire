@@ -1,19 +1,19 @@
 import { Router } from "express";
 import QRCode from "qrcode";
 import { z } from "zod";
-import { AVATARS, DEFAULT_ECONOMY, DIFFICULTIES, EV, STARTER_HOUSE_IDS, SUBJECTS, mergeEconomy } from "@empire/shared";
+import { AVATARS, DEFAULT_ECONOMY, DIFFICULTIES, EV, STARTER_HOUSE_IDS, mergeEconomy } from "@empire/shared";
 import { hashSecret, normalizeName, randomCode, teacherOnly } from "../auth/auth.js";
 import { studentPassword, usernameSchema } from "./auth.js";
 import { createCityForStudent } from "../services/city.js";
 import { config } from "../config.js";
-import { isUniqueViolation, prisma, transaction } from "../db.js";
+import { isUniqueViolation, prisma, studentTransaction, transaction } from "../db.js";
 import { ah, badRequest, conflict, forbidden, notFound, parse } from "../lib/http.js";
 import { emitTo, isOnline, onlineIn, rooms } from "../realtime.js";
-import { demolishBuilding, loadCity, moveBuilding, syncStudent } from "../services/city.js";
+import { demolishBuilding, loadCity, moveBuilding, syncStudentThrottled } from "../services/city.js";
 import { applyGold, lockWallet } from "../services/economy.js";
 import { leaderboard } from "../services/leaderboard.js";
 import { emitStudentProgress, studentCards } from "../services/notify.js";
-import { computeStats, correctBySubject } from "../services/progression.js";
+import { computeStats } from "../services/progression.js";
 import { techTreeForStudent } from "../services/tech.js";
 
 export const teacherRouter = Router();
@@ -191,27 +191,29 @@ teacherRouter.get("/students", ah(async (req, res) => {
 teacherRouter.get("/students/:studentId/city", ah(async (req, res) => {
   const m = await ownedStudent(req.auth!.pid, req.params.studentId);
   const studentId = m.studentId;
-  await syncStudent(studentId); // bring passive income & progression up to date before inspection
+  await syncStudentThrottled(studentId, 30_000); // bring passive income & progression up to date before inspection
   const [profile, city, wallet, techTree, achievements, bySubject, answers, stats, recentTx] = await Promise.all([
     prisma.studentProfile.findUniqueOrThrow({ where: { id: studentId }, include: { user: { select: { lastSeenAt: true, createdAt: true, username: true } } } }),
     loadCity(studentId),
     prisma.wallet.findUniqueOrThrow({ where: { studentId } }),
     techTreeForStudent(studentId),
     prisma.studentAchievement.findMany({ where: { studentId }, include: { achievement: true }, orderBy: { unlockedAt: "asc" } }),
-    correctBySubject(prisma as never, studentId),
+    prisma.$queryRaw<{ course: string | null; color: string | null; total: bigint; correct: bigint }[]>`
+      SELECT c."name" AS course, MIN(c."color") AS color, COUNT(*)::bigint total, SUM(CASE WHEN a."isCorrect" THEN 1 ELSE 0 END)::bigint correct
+      FROM "StudentAnswer" a JOIN "Question" q ON q.id = a."questionId" LEFT JOIN "Course" c ON c.id = q."courseId"
+      WHERE a."studentId" = ${studentId} GROUP BY c."name" ORDER BY COUNT(*) DESC`,
     prisma.studentAnswer.groupBy({ by: ["isCorrect"], where: { studentId }, _count: true }),
     computeStats(prisma as never, studentId),
     prisma.goldTransaction.findMany({ where: { studentId }, orderBy: { createdAt: "desc" }, take: 15 }),
   ]);
   const total = answers.reduce((s, a) => s + a._count, 0);
   const correct = answers.find((a) => a.isCorrect)?._count ?? 0;
-  const subjects = Object.fromEntries(SUBJECTS.map((s) => [s, Object.entries(bySubject).filter(([k]) => k.startsWith(s + ":")).reduce((t, [, v]) => t + v, 0)]));
   res.json({
     student: { id: profile.id, fullName: profile.fullName, username: profile.user.username, avatar: profile.avatar, currentStreak: profile.currentStreak, bestStreak: profile.bestStreak, lastSeenAt: profile.user.lastSeenAt, joinedAt: profile.user.createdAt, online: isOnline(studentId) },
     class: { id: m.class.id, name: m.class.name, allowTeacherCityEdits: m.class.allowTeacherCityEdits, demolishRefundPercent: mergeEconomy(m.class.economy).demolishRefundPercent },
     city,
     wallet: { gold: wallet.gold, researchPoints: wallet.researchPoints, totalEarned: wallet.totalEarned },
-    education: { totalAnswers: total, correctAnswers: correct, accuracy: total ? Math.round((correct / total) * 100) : null, bySubject: subjects },
+    education: { totalAnswers: total, correctAnswers: correct, accuracy: total ? Math.round((correct / total) * 100) : null, byCourse: bySubject.map((r) => ({ course: r.course, color: r.color, total: Number(r.total), correct: Number(r.correct) })) },
     stats,
     technologies: techTree.filter((t) => t.unlocked).map((t) => ({ id: t.id, name: t.name, category: t.category, unlockedAt: t.unlockedAt })),
     achievements: achievements.map((a) => ({ id: a.achievementId, icon: a.achievement.icon, title: a.achievement.title, unlockedAt: a.unlockedAt })),
@@ -219,32 +221,33 @@ teacherRouter.get("/students/:studentId/city", ah(async (req, res) => {
   });
 }));
 
-/** Teacher edits are off by default and must be enabled per class. Purchases are never made on a student's behalf. */
+/**
+ * A teacher may rearrange (move, rotate) or remove buildings in a city of their own student when
+ * they switch the city view to "edit" mode. Purchases are never made on a student's behalf.
+ */
 async function assertEditable(teacherId: string, studentId: string) {
-  const m = await ownedStudent(teacherId, studentId);
-  if (!m.class.allowTeacherCityEdits) throw forbidden("TEACHER_EDITING_DISABLED", "Enable teacher city editing in the class settings first");
-  return m;
+  return ownedStudent(teacherId, studentId);
 }
 
 teacherRouter.patch("/students/:studentId/buildings/:buildingId", ah(async (req, res) => {
   const m = await assertEditable(req.auth!.pid, req.params.studentId);
   const pos = parse(z.object({ x: z.number().int(), z: z.number().int(), rotation: z.number().int().min(0).max(3) }), req.body);
   const r = await moveBuilding(m.studentId, req.params.buildingId, pos);
-  await emitStudentProgress(m.studentId, r.classId, r.wallet, r.progress, true);
+  await emitStudentProgress(m.studentId, r.classId, r.wallet, r.progress, true, "teacher");
   res.json(r.result);
 }));
 
 teacherRouter.delete("/students/:studentId/buildings/:buildingId", ah(async (req, res) => {
   const m = await assertEditable(req.auth!.pid, req.params.studentId);
   const r = await demolishBuilding(m.studentId, req.params.buildingId);
-  await emitStudentProgress(m.studentId, r.classId, r.wallet, r.progress, true);
+  await emitStudentProgress(m.studentId, r.classId, r.wallet, r.progress, true, "teacher");
   res.json(r.result);
 }));
 
 teacherRouter.post("/students/:studentId/gold", ah(async (req, res) => {
   const m = await ownedStudent(req.auth!.pid, req.params.studentId);
   const body = parse(z.object({ amount: z.number().int().min(-10000).max(10000).refine((n) => n !== 0), reason: z.string().trim().min(3).max(200) }), req.body);
-  const wallet = await transaction(async (tx) => {
+  const wallet = await studentTransaction(m.studentId, async (tx) => {
     const w = await lockWallet(tx, m.studentId);
     await applyGold(tx, w, m.studentId, body.amount, "TEACHER_ADJUSTMENT", `Teacher: ${body.reason}`);
     return w;
@@ -358,27 +361,28 @@ export async function classAnalytics(classIds: string[]) {
   const ids = members.map((m) => m.studentId);
   const since = new Date(Date.now() - 14 * 86400_000);
   const [bySubject, byDifficulty, perDay, hardest] = await Promise.all([
-    prisma.$queryRaw<{ subject: string; total: bigint; correct: bigint }[]>`
-      SELECT q."subject", COUNT(*)::bigint total, SUM(CASE WHEN a."isCorrect" THEN 1 ELSE 0 END)::bigint correct
-      FROM "StudentAnswer" a JOIN "Question" q ON q.id = a."questionId" WHERE a."studentId" = ANY(${ids}) GROUP BY q."subject"`,
+    prisma.$queryRaw<{ course: string | null; color: string | null; total: bigint; correct: bigint }[]>`
+      SELECT c."name" AS course, MIN(c."color") AS color, COUNT(*)::bigint total, SUM(CASE WHEN a."isCorrect" THEN 1 ELSE 0 END)::bigint correct
+      FROM "StudentAnswer" a JOIN "Question" q ON q.id = a."questionId" LEFT JOIN "Course" c ON c.id = q."courseId"
+      WHERE a."studentId" = ANY(${ids}) GROUP BY c."name" ORDER BY COUNT(*) DESC`,
     prisma.$queryRaw<{ difficulty: string; total: bigint; correct: bigint }[]>`
       SELECT q."difficulty", COUNT(*)::bigint total, SUM(CASE WHEN a."isCorrect" THEN 1 ELSE 0 END)::bigint correct
       FROM "StudentAnswer" a JOIN "Question" q ON q.id = a."questionId" WHERE a."studentId" = ANY(${ids}) GROUP BY q."difficulty"`,
     prisma.$queryRaw<{ day: string; total: bigint; correct: bigint }[]>`
       SELECT to_char(date_trunc('day', a."answeredAt"), 'YYYY-MM-DD') AS day, COUNT(*)::bigint total, SUM(CASE WHEN a."isCorrect" THEN 1 ELSE 0 END)::bigint correct
       FROM "StudentAnswer" a WHERE a."studentId" = ANY(${ids}) AND a."answeredAt" >= ${since} GROUP BY 1 ORDER BY 1`,
-    prisma.$queryRaw<{ id: string; prompt: string; subject: string; total: bigint; correct: bigint }[]>`
-      SELECT q.id, q.prompt, q."subject", COUNT(*)::bigint total, SUM(CASE WHEN a."isCorrect" THEN 1 ELSE 0 END)::bigint correct
-      FROM "StudentAnswer" a JOIN "Question" q ON q.id = a."questionId" WHERE a."studentId" = ANY(${ids})
+    prisma.$queryRaw<{ id: string; prompt: string; course: string | null; total: bigint; correct: bigint }[]>`
+      SELECT q.id, q.prompt, MIN(c."name") AS course, COUNT(*)::bigint total, SUM(CASE WHEN a."isCorrect" THEN 1 ELSE 0 END)::bigint correct
+      FROM "StudentAnswer" a JOIN "Question" q ON q.id = a."questionId" LEFT JOIN "Course" c ON c.id = q."courseId" WHERE a."studentId" = ANY(${ids})
       GROUP BY q.id HAVING COUNT(*) >= 2 ORDER BY (SUM(CASE WHEN a."isCorrect" THEN 1 ELSE 0 END)::float / COUNT(*)) ASC LIMIT 5`,
   ]);
   const n = (r: { total: bigint; correct: bigint }) => ({ total: Number(r.total), correct: Number(r.correct), accuracy: Number(r.total) ? Math.round((Number(r.correct) / Number(r.total)) * 100) : 0 });
   return {
     students: ids.length,
-    bySubject: bySubject.map((r) => ({ subject: r.subject, ...n(r) })),
+    byCourse: bySubject.map((r) => ({ course: r.course, color: r.color, ...n(r) })),
     byDifficulty: byDifficulty.map((r) => ({ difficulty: r.difficulty, ...n(r) })),
     perDay: perDay.map((r) => ({ day: r.day, ...n(r) })),
-    hardestQuestions: hardest.map((r) => ({ id: r.id, prompt: r.prompt, subject: r.subject, ...n(r) })),
+    hardestQuestions: hardest.map((r) => ({ id: r.id, prompt: r.prompt, course: r.course, ...n(r) })),
   };
 }
 

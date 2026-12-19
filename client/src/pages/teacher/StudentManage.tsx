@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { Copy, Eye, KeyRound, Pencil, Trash2, UserPlus } from "lucide-react";
 import { AVATARS, STARTER_HOUSE_IDS, type StudentCardDTO } from "@empire/shared";
 import { AvatarImg, Button, ConfirmDialog, Field, Input, Modal, Select, cx, fmt, toast } from "../../components/ui";
 import { useT } from "../../i18n";
+import { useOpenStudent } from "./shared";
 import { api } from "../../lib/api";
 
 const USERNAME_RE = /^[\p{L}\p{N}_.-]{3,30}$/u;
@@ -104,7 +104,7 @@ export function AddStudentModal({ classId, open, onClose, onCreated }: { classId
  */
 export function StudentsTable({ students, classes, onChange, onRemove }: { students: StudentCardDTO[]; classes: { id: string; name: string }[]; onChange: (c: StudentCardDTO) => void; onRemove: (id: string) => void }) {
   const { t, err } = useT();
-  const nav = useNavigate();
+  const open = useOpenStudent();
   const [edit, setEdit] = useState<StudentCardDTO | null>(null);
   const [del, setDel] = useState<StudentCardDTO | null>(null);
   const [creds, setCreds] = useState<{ fullName: string; username: string | null; password: string } | null>(null);
@@ -120,7 +120,7 @@ export function StudentsTable({ students, classes, onChange, onRemove }: { stude
         </div>
         {students.map((s) => (
           <div key={s.id} className="flex flex-wrap items-center gap-3 border-b border-white/5 px-3 py-3 last:border-0 md:grid md:grid-cols-[1fr_150px_90px_70px_200px] md:px-4" data-testid="student-row">
-            <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => nav(`/teacher/students/${s.id}`)}>
+            <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => open(s.id)}>
               <AvatarImg avatar={s.avatar} online={s.online} className="size-10" />
               <span className="min-w-0">
                 <span className="block truncate font-medium text-white">{s.fullName}</span>
@@ -131,7 +131,7 @@ export function StudentsTable({ students, classes, onChange, onRemove }: { stude
             <span className="hidden text-right tabular-nums text-amber-200 md:block">{fmt(s.gold)}</span>
             <span className="hidden text-right tabular-nums text-sky-300 md:block">{s.level}</span>
             <span className="flex w-full justify-end gap-1 md:w-auto">
-              <Button size="sm" variant="ghost" onClick={() => nav(`/teacher/students/${s.id}`)} aria-label={t("viewCity")} title={t("viewCity")}><Eye className="size-4" /></Button>
+              <Button size="sm" variant="ghost" onClick={() => open(s.id)} aria-label={t("viewCity")} title={t("viewCity")}><Eye className="size-4" /></Button>
               <Button size="sm" variant="secondary" onClick={() => setEdit(s)} aria-label={t("edit")} title={t("edit")} data-testid="row-edit"><Pencil className="size-4" /><span className="md:hidden">{t("edit")}</span></Button>
               <Button size="sm" variant="secondary" onClick={() => reset(s)} aria-label={t("resetPassword")} title={t("resetPassword")} data-testid="row-reset"><KeyRound className="size-4" /></Button>
               <Button size="sm" variant="ghost" className="text-rose-300 hover:text-rose-200" onClick={() => setDel(s)} aria-label={t("delete")} title={t("delete")} data-testid="row-delete"><Trash2 className="size-4" /></Button>

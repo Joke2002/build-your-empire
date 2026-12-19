@@ -32,7 +32,13 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   if (err instanceof ZodError) {
     return res.status(400).json({ error: "VALIDATION_ERROR", details: err.flatten() });
   }
-  const e = err as { type?: string; status?: number };
+  const e = err as { type?: string; status?: number; message?: string; code?: string };
+  if (e?.message === "TOO_MANY_PENDING_ACTIONS") return res.status(429).json({ error: "TOO_MANY_PENDING_ACTIONS", message: "Too many actions at once, wait a moment" });
+  // Database briefly overloaded (pool/transaction timeouts): tell the client to retry instead of a generic 500.
+  if (e?.code === "P2028" || /Unable to start a transaction|expired transaction|timeout exceeded when trying to connect/i.test(e?.message ?? "")) {
+    console.warn("db busy:", e.message);
+    return res.status(503).json({ error: "SERVER_BUSY", message: "Server is busy, try again" });
+  }
   if (e?.type === "entity.parse.failed") return res.status(400).json({ error: "INVALID_JSON" });
   if (e?.status === 413) return res.status(413).json({ error: "PAYLOAD_TOO_LARGE" });
   console.error(err);

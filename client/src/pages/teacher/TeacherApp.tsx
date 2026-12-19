@@ -1,21 +1,25 @@
 import { useState } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
-import { BarChart3, BookOpen, GraduationCap, LayoutDashboard, LogOut, Menu, Presentation, Settings, Trophy, Users, X } from "lucide-react";
+import { BarChart3, BookMarked, BookOpen, ClipboardList, GraduationCap, LayoutDashboard, LogOut, Menu, Presentation, Settings, Trophy, Users, X } from "lucide-react";
 import { LanguageSwitcher, cx } from "../../components/ui";
 import { useT } from "../../i18n";
 import { useAuth } from "../../store/auth";
 import { ClassDetail, Classes } from "./Classes";
+import { Courses } from "./Courses";
 import { Dashboard } from "./Dashboard";
 import { Analytics, Leaderboard, SettingsPage } from "./Insights";
 import { LessonLive, Lessons } from "./Lessons";
 import { QuestionBank } from "./Questions";
 import { StudentCity } from "./StudentCity";
 import { Students } from "./Students";
+import { Tests } from "./Tests";
 
 const NAV = [
   { to: "/teacher", key: "navDashboard", icon: LayoutDashboard, end: true },
   { to: "/teacher/classes", key: "navClasses", icon: GraduationCap },
   { to: "/teacher/students", key: "navStudents", icon: Users },
+  { to: "/teacher/courses", key: "navCourses", icon: BookMarked },
+  { to: "/teacher/tests", key: "navTests", icon: ClipboardList },
   { to: "/teacher/questions", key: "navQuestions", icon: BookOpen },
   { to: "/teacher/lessons", key: "navLessons", icon: Presentation },
   { to: "/teacher/leaderboard", key: "navLeaderboard", icon: Trophy },
@@ -67,6 +71,8 @@ export default function TeacherApp() {
             <Route path="classes/:id" element={<ClassDetail />} />
             <Route path="students" element={<Students />} />
             <Route path="students/:id" element={<StudentCity />} />
+            <Route path="courses" element={<Courses />} />
+            <Route path="tests" element={<Tests />} />
             <Route path="questions" element={<QuestionBank />} />
             <Route path="lessons" element={<Lessons />} />
             <Route path="lessons/:id" element={<LessonLive />} />
