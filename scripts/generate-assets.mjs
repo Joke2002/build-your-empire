@@ -607,6 +607,266 @@ G.twist_tower = (M, P, W, D, o) => {
   M.cyl(accent, 0.02, 0.08, 1.8, 0, 0.86 + floors * fh, 0, 8); M.ico(accent, 0.12, 0, 2.7 + floors * fh, 0, 1);
 };
 
+// ───────────────────────── New buildings (yurt, townhouses, café, bazaar …) ─────────────────────────
+function person(M, x, z, ry = 0, shirt = "#3a86ff", s = 1) {
+  const skin = M.mat("skin", "#d9a57b"), pants = M.mat("pants", "#2b2d42"), top = M.mat("shirt_" + shirt, shirt, { roughness: 0.8 });
+  const c = Math.cos(ry), sn = Math.sin(ry);
+  for (const k of [-1, 1]) M.add(pants, new THREE.BoxGeometry(0.06 * s, 0.3 * s, 0.07 * s), x + k * 0.045 * s * c, 0.15 * s, z - k * 0.045 * s * sn, ry);
+  M.add(top, new THREE.BoxGeometry(0.2 * s, 0.26 * s, 0.11 * s), x, 0.43 * s, z, ry);
+  M.sphere(skin, 0.075 * s, x, 0.65 * s, z, 10);
+}
+function horse(M, x, z, ry = 0) {
+  const coat = M.mat("horse", "#7b4a2a"), mane = M.mat("mane", "#2b1a10");
+  const c = Math.cos(ry), sn = Math.sin(ry), at = (a, b) => [x + a * c + b * sn, z - a * sn + b * c];
+  let [px, pz] = at(0, 0); M.add(coat, new THREE.BoxGeometry(0.26, 0.24, 0.62), px, 0.52, pz, ry);
+  for (const [a, b] of [[-0.09, 0.24], [0.09, 0.24], [-0.09, -0.24], [0.09, -0.24]]) { [px, pz] = at(a, b); M.add(coat, new THREE.BoxGeometry(0.06, 0.42, 0.06), px, 0.21, pz, ry); }
+  [px, pz] = at(0, 0.36); M.add(coat, new THREE.BoxGeometry(0.12, 0.3, 0.12), px, 0.72, pz, ry, -0.5);
+  [px, pz] = at(0, 0.46); M.add(coat, new THREE.BoxGeometry(0.11, 0.11, 0.24), px, 0.86, pz, ry);
+  [px, pz] = at(0, 0.32); M.add(mane, new THREE.BoxGeometry(0.04, 0.22, 0.1), px, 0.8, pz, ry, -0.5);
+  [px, pz] = at(0, -0.33); M.add(mane, new THREE.BoxGeometry(0.05, 0.3, 0.05), px, 0.45, pz, ry, 0.3);
+}
+function parkedCar(M, P, x, z, ry, color) {
+  const body = M.mat("pcar_" + color, color, { roughness: 0.3, metalness: 0.5 });
+  M.add(body, new THREE.BoxGeometry(0.6, 0.22, 1.35), x, 0.22, z, ry);
+  M.add(P.glass, new THREE.BoxGeometry(0.54, 0.18, 0.7), x - 0.05 * Math.sin(ry), 0.42, z - 0.05 * Math.cos(ry), ry);
+  for (const a of [-1, 1]) for (const b of [-1, 1]) M.add(P.dark, new THREE.CylinderGeometry(0.12, 0.12, 0.08, 12), x + a * 0.29 * Math.cos(ry) + b * 0.42 * Math.sin(ry), 0.12, z - a * 0.29 * Math.sin(ry) + b * 0.42 * Math.cos(ry), ry, 0, Math.PI / 2);
+}
+function flowers(M, x, z, n = 8, r = 0.3) {
+  for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; M.ico(M.mat("flower" + (i % 4), ["#ff6b8b", "#ffd166", "#c77dff", "#ff9f1c"][i % 4], { flat: true }), 0.06, x + Math.cos(a) * r * (0.5 + (i % 3) * 0.25), 0.16, z + Math.sin(a) * r * (0.5 + (i % 3) * 0.25)); }
+}
+function umbrellaTable(M, P, x, z, color) {
+  const wood = M.mat("wood", "#a0703f", { roughness: 0.8 });
+  M.cyl(wood, 0.22, 0.22, 0.04, x, 0.36, z, 14); M.cyl(P.dark, 0.02, 0.02, 0.36, x, 0, z, 6);
+  M.cyl(P.dark, 0.015, 0.015, 0.9, x, 0.38, z, 6); M.add(M.mat("umb_" + color, color, { roughness: 0.7 }), new THREE.ConeGeometry(0.45, 0.18, 10), x, 1.28, z);
+  for (const a of [0, Math.PI]) M.box(wood, 0.14, 0.2, 0.14, x + Math.cos(a) * 0.32, 0.06, z + Math.sin(a) * 0.32);
+}
+
+G.yurt = (M, P, W, D) => {
+  lot(M, P, W, D, P.grass);
+  const felt = M.mat("felt", "#f2ece0", { roughness: 1 }), band = M.mat("band", "#a8322d", { roughness: 0.8 }), wood = M.mat("woodY", "#9c5b2c", { roughness: 0.7 });
+  const pattern = M.mat("pattern", "#f2c14e", { roughness: 0.8 });
+  M.cyl(P.paving, 1.45, 1.5, 0.08, -0.2, 0.06, -0.2, 32);
+  M.cyl(felt, 1.25, 1.25, 0.85, -0.2, 0.14, -0.2, 32);
+  M.cyl(band, 1.265, 1.265, 0.14, -0.2, 0.62, -0.2, 32);
+  for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; M.add(pattern, new THREE.OctahedronGeometry(0.05), -0.2 + Math.cos(a) * 1.28, 0.69, -0.2 + Math.sin(a) * 1.28); }
+  // dome roof (lathe) with uuk poles and the tunduk crown
+  const pts = []; for (let i = 0; i <= 8; i++) { const t = i / 8; pts.push(new THREE.Vector2(1.32 - t * 1.07, 0.99 + Math.sin(t * Math.PI * 0.5) * 0.62 - t * t * 0.05)); }
+  M.add(felt, new THREE.LatheGeometry(pts, 32), -0.2, 0, -0.2);
+  // decorative felt bands around the dome (roof ropes)
+  M.add(band, new THREE.TorusGeometry(1.08, 0.03, 6, 40), -0.2, 1.23, -0.2, 0, Math.PI / 2);
+  M.add(band, new THREE.TorusGeometry(0.72, 0.025, 6, 36), -0.2, 1.46, -0.2, 0, Math.PI / 2);
+  M.add(wood, new THREE.TorusGeometry(0.25, 0.04, 6, 20), -0.2, 1.58, -0.2, 0, Math.PI / 2);
+  M.box(wood, 0.5, 0.03, 0.05, -0.2, 1.6, -0.2); M.box(wood, 0.05, 0.03, 0.5, -0.2, 1.6, -0.2);
+  // carved wooden door
+  M.add(wood, new THREE.BoxGeometry(0.5, 0.68, 0.06), -0.2, 0.48, -0.2 + 1.25, 0); M.add(pattern, new THREE.BoxGeometry(0.36, 0.06, 0.07), -0.2, 0.7, -0.2 + 1.26, 0);
+  M.add(band, new THREE.BoxGeometry(0.58, 0.06, 0.07), -0.2, 0.84, -0.2 + 1.26, 0);
+  horse(M, 1.35, 0.9, -0.5); M.cyl(wood, 0.03, 0.03, 0.8, 1.15, 0.06, 1.45, 6);
+  tree(M, P, -1.5, 1.4, 0.7, 1); person(M, 0.6, 1.5, 0.3, "#c1121f");
+  M.cyl(P.dark, 0.12, 0.1, 0.18, 1.2, 0.06, -1.3, 10); // kazan
+};
+
+G.garage_house = (M, P, W, D) => {
+  lot(M, P, W, D, P.grass);
+  const wall = M.mat("wall", "#e9e1d3"), roof = M.mat("roof", "#56463a", { roughness: 0.7 }), garage = M.mat("garageDoor", "#cfd4da", { roughness: 0.5, metalness: 0.3 });
+  M.box(P.concrete, 2.5, 0.16, 2.1, -0.45, 0.06, -1.3); M.box(wall, 2.4, 2.2, 2.0, -0.45, 0.2, -1.3);
+  facadeWindows(M, P, { w: 2.4, d: 2.0, x: -0.45, z: -1.3, y0: 0.2, floors: 2, fh: 1.1, spacing: 0.95, seed: 21 });
+  door(M, P, -0.9, -1.3 + 1.03);
+  M.gable(roof, 2.8, 2.4, 0.8, -0.45, 2.4, -1.3); M.gable(wall, 2.36, 1.96, 0.7, -0.45, 2.4, -1.3);
+  // garage
+  M.box(wall, 1.3, 1.15, 1.9, 1.15, 0.06, -1.35); M.box(roof, 1.4, 0.1, 2.0, 1.15, 1.21, -1.35); M.box(garage, 1.0, 0.85, 0.05, 1.15, 0.06, -0.39);
+  for (let i = 0; i < 4; i++) M.box(P.metal, 1.0, 0.02, 0.06, 1.15, 0.2 + i * 0.2, -0.36);
+  M.box(P.asphalt, 1.1, 0.03, 2.1, 1.15, 0.06, 1.25); parkedCar(M, P, 1.15, 1.25, 0, "#264653");
+  M.box(P.paving, 0.5, 0.03, 2.4, -0.9, 0.06, 1.05); for (let i = -1; i <= 1; i += 2) M.box(P.leaf, 0.12, 0.3, 2.6, i * 1.75, 0.06, 1.3);
+  tree(M, P, -1.4, 1.7, 0.8); flowers(M, -0.2, 1.6, 8, 0.35);
+};
+
+G.townhouses = (M, P, W, D) => {
+  lot(M, P, W, D, P.grass);
+  const colors = [["#e9c46a", "#7a3e2b"], ["#a8dadc", "#2f4858"], ["#f4a6a6", "#5b3a3a"]];
+  const uw = (W - 0.4) / 3, d = D * 0.58, z = -D * 0.15;
+  colors.forEach(([wc, rc], i) => {
+    const x = -W / 2 + 0.2 + uw * (i + 0.5);
+    const wall = M.mat("wall" + i, wc), roof = M.mat("roof" + i, rc, { roughness: 0.7 });
+    M.box(wall, uw - 0.04, 2.2, d, x, 0.12, z);
+    M.gable(roof, uw + 0.06, d + 0.3, 0.8, x, 2.32, z, Math.PI / 2 * 0); M.gable(wall, uw - 0.08, d - 0.04, 0.7, x, 2.32, z);
+    facadeWindows(M, P, { w: uw - 0.04, d, x, z, y0: 0.12, floors: 2, fh: 1.1, spacing: 0.9, seed: 30 + i, sides: [0, 2] });
+    door(M, P, x - uw * 0.22, z + d / 2 + 0.03, 0, ["#2a9d8f", "#e76f51", "#264653"][i]);
+    M.box(P.concrete, 0.5, 0.12, 0.35, x - uw * 0.22, 0.06, z + d / 2 + 0.2);
+    M.box(P.leaf, uw * 0.4, 0.25, 0.25, x + uw * 0.2, 0.06, z + d / 2 + 0.35);
+    M.box(P.dark, 0.25, 0.5, 0.25, x + uw * 0.25, 2.5, z - 0.2);
+  });
+  M.box(P.paving, W, 0.03, 0.5, 0, 0.06, D / 2 - 0.35);
+  tree(M, P, -W / 2 + 0.4, D / 2 - 0.5, 0.6); tree(M, P, W / 2 - 0.4, D / 2 - 0.5, 0.6);
+};
+
+G.dormitory = (M, P, W, D) => {
+  lot(M, P, W, D);
+  const brick = M.mat("brick", "#b5654a"), trim = M.mat("trim", "#efe6d8"), fh = 0.95, floors = 4;
+  const w = W * 0.85, d = D * 0.56, z = -D * 0.12;
+  M.box(trim, w + 0.1, 0.3, d + 0.1, 0, 0.06, z); M.box(brick, w, floors * fh, d, 0, 0.36, z);
+  for (let f = 1; f < floors; f++) M.box(trim, w + 0.04, 0.05, d + 0.04, 0, 0.36 + f * fh, z);
+  facadeWindows(M, P, { w, d, z, y0: 0.36, floors, fh, spacing: 0.75, ww: 0.42, wh: 0.5, lit: 0.45, seed: 41 });
+  M.box(trim, w + 0.14, 0.12, d + 0.14, 0, 0.36 + floors * fh, z); rooftopUnits(M, P, w, d, 0.48 + floors * fh);
+  door(M, P, 0, z + d / 2 + 0.03, 0, "#3d5a80", 0.9, 1.0);
+  M.box(M.mat("signD", "#3d5a80"), 1.6, 0.3, 0.05, 0, 1.45, z + d / 2 + 0.04);
+  M.box(P.white, 1.3, 0.08, 0.06, 0, 1.56, z + d / 2 + 0.07);
+  for (let i = 0; i < 4; i++) { const bx = 1.3 + i * 0.3; M.add(P.metal, new THREE.TorusGeometry(0.11, 0.015, 4, 12), bx, 0.17, D / 2 - 0.5, Math.PI / 2); M.add(P.metal, new THREE.TorusGeometry(0.11, 0.015, 4, 12), bx, 0.17, D / 2 - 0.78, Math.PI / 2); }
+  person(M, -1.0, D / 2 - 0.55, 0.2, "#ffbe0b"); person(M, -0.7, D / 2 - 0.45, -2.6, "#3a86ff");
+  tree(M, P, -W / 2 + 0.4, D / 2 - 0.4, 0.7); tree(M, P, W / 2 - 0.3, D / 2 - 0.35, 0.6);
+};
+
+G.res_tower = (M, P, W, D) => {
+  lot(M, P, W, D);
+  const wall = M.mat("wall", "#e4e1da"), accent = M.mat("accent", "#5c7c99"), floors = 12, fh = 0.85;
+  const w = W * 0.7, d = D * 0.7;
+  M.box(accent, w + 0.1, 0.9, d + 0.1, 0, 0.06, 0); M.box(P.glass, w - 0.4, 0.7, 0.05, 0, 0.12, d / 2 + 0.06);
+  M.box(wall, w, floors * fh, d, 0, 0.96, 0);
+  facadeWindows(M, P, { w, d, y0: 0.96, floors, fh, spacing: 0.7, ww: 0.45, wh: 0.5, lit: 0.3, seed: 51, skipDoor: false });
+  const balc = M.mat("balcGlass", "#9ec9e8", { opacity: 0.55, roughness: 0.05, metalness: 0.2 });
+  for (let f = 0; f < floors; f++) for (const s of [-1, 1]) {
+    M.box(P.concrete, 0.8, 0.05, 0.35, s * w * 0.25, 0.96 + f * fh, d / 2 + 0.17);
+    M.box(balc, 0.8, 0.28, 0.02, s * w * 0.25, 1.01 + f * fh, d / 2 + 0.34);
+  }
+  M.box(accent, w + 0.16, 0.2, d + 0.16, 0, 0.96 + floors * fh, 0); rooftopUnits(M, P, w, d, 1.16 + floors * fh);
+  M.box(M.mat("canopyT", "#2f3e46"), 1.4, 0.06, 0.6, 0, 0.9, d / 2 + 0.35);
+  tree(M, P, -W / 2 + 0.35, D / 2 - 0.35, 0.55); tree(M, P, W / 2 - 0.35, D / 2 - 0.35, 0.55);
+};
+
+G.library = (M, P, W, D) => {
+  lot(M, P, W, D, P.grass);
+  const stone = M.mat("stone", "#ece4d3"), roof = M.mat("roof", "#6d7f8e", { roughness: 0.6 }), wood = M.mat("woodL", "#7a4e2d");
+  M.box(stone, 3.0, 0.3, 2.2, 0, 0.06, -0.4); M.box(stone, 2.8, 1.5, 2.0, 0, 0.36, -0.5);
+  for (let i = 0; i < 3; i++) M.box(stone, 3.0 - i * 0.2, 0.1, 0.25, 0, 0.06 + i * 0.1, 0.75 - i * 0.12);
+  for (let i = 0; i < 6; i++) M.cyl(P.white, 0.09, 0.1, 1.45, -1.15 + i * 0.46, 0.36, 0.42, 12);
+  M.box(stone, 2.9, 0.16, 0.5, 0, 1.81, 0.4); M.gable(roof, 3.0, 0.9, 0.45, 0, 1.97, 0.25);
+  M.box(roof, 2.9, 0.12, 2.1, 0, 1.86, -0.6);
+  M.add(M.mat("domeL", "#8fb3c9", { roughness: 0.3, metalness: 0.4 }), new THREE.SphereGeometry(0.55, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), 0, 1.98, -0.7);
+  M.box(wood, 0.6, 1.0, 0.06, 0, 0.36, 0.05); facadeWindows(M, P, { w: 2.8, d: 2.0, z: -0.5, y0: 0.36, floors: 1, fh: 1.5, ww: 0.4, wh: 0.9, spacing: 0.7, sides: [1, 2, 3], seed: 61 });
+  // open book statue
+  M.box(P.concrete, 0.5, 0.35, 0.3, -1.4, 0.06, 1.4); M.add(P.white, new THREE.BoxGeometry(0.28, 0.02, 0.38), -1.52, 0.47, 1.4, 0, 0, 0.25); M.add(P.white, new THREE.BoxGeometry(0.28, 0.02, 0.38), -1.28, 0.47, 1.4, 0, 0, -0.25);
+  bench(M, P, 1.1, 1.4, 0); tree(M, P, 1.6, -1.6, 0.8, 1); person(M, 0.4, 1.3, 2.8, "#8338ec");
+};
+
+G.cafe = (M, P, W, D) => {
+  lot(M, P, W, D);
+  const wall = M.mat("wall", "#f1e3cf"), wood = M.mat("woodC", "#6f4e37"), awning = M.mat("awning", "#2a9d8f", { roughness: 0.7 });
+  M.box(wood, 2.6, 1.35, 1.7, 0, 0.06, -0.9); M.box(wall, 2.5, 0.25, 1.65, 0, 1.41, -0.9);
+  M.box(P.glassLit, 2.0, 0.8, 0.05, 0, 0.25, -0.03); for (let i = 0; i <= 4; i++) M.box(wood, 0.05, 0.8, 0.07, -1.0 + i * 0.5, 0.25, -0.02);
+  for (let i = 0; i < 10; i++) M.add(i % 2 ? awning : P.white, new THREE.BoxGeometry(0.26, 0.04, 0.7), -1.17 + i * 0.26, 1.15, 0.28, 0, 0.32);
+  M.box(M.mat("signC", "#3d2b1f"), 1.2, 0.25, 0.05, 0, 1.47, 0.0); M.add(M.mat("cup", "#fff8e7", { emissive: "#ffd89b", emissiveIntensity: 0.5 }), new THREE.CylinderGeometry(0.08, 0.06, 0.12, 10), 0, 1.6, 0.03);
+  umbrellaTable(M, P, -1.1, 1.1, "#e76f51"); umbrellaTable(M, P, 0.0, 1.25, "#f4a261"); umbrellaTable(M, P, 1.1, 1.1, "#e76f51");
+  person(M, -0.75, 1.15, -1.2, "#06d6a0"); person(M, 0.35, 1.3, 1.8, "#ef476f");
+  for (const x of [-1.6, 1.6]) M.box(M.mat("planter", "#8d6346"), 0.3, 0.3, 0.3, x, 0.06, 0.3), M.ico(P.leaf2, 0.22, x, 0.5, 0.3, 1);
+};
+
+G.bazaar = (M, P, W, D) => {
+  lot(M, P, W, D);
+  const roofs = ["#e63946", "#f4a261", "#2a9d8f", "#457b9d", "#e9c46a", "#8338ec"], wood = M.mat("woodB", "#8b5a2b");
+  const fruit = ["#e63946", "#ffb703", "#8ac926", "#fb8500", "#9d4edd"];
+  let k = 0;
+  for (const row of [-1.6, 0.0]) for (const x of [-1.8, -0.6, 0.6, 1.8]) {
+    const c = M.mat("stall" + (k % roofs.length), roofs[k % roofs.length], { roughness: 0.7 });
+    M.box(wood, 1.0, 0.45, 0.6, x, 0.06, row);
+    for (const sx of [-0.45, 0.45]) for (const sz of [-0.28, 0.28]) M.cyl(wood, 0.025, 0.025, 1.2, x + sx, 0.06, row + sz, 6);
+    M.add(c, new THREE.BoxGeometry(1.15, 0.05, 0.85), x, 1.28, row, 0, 0.12);
+    for (let i = 0; i < 4; i++) M.ico(M.mat("fruitB" + ((i + k) % fruit.length), fruit[(i + k) % fruit.length], { flat: true }), 0.09, x - 0.33 + i * 0.22, 0.58, row + 0.08);
+    M.box(M.mat("crateB", "#b07a45"), 0.3, 0.2, 0.25, x + 0.3, 0.06, row + 0.5);
+    k++;
+  }
+  // entrance arch
+  const arch = M.mat("arch", "#2b6cb0"), gold = M.mat("goldB", "#e9c46a", { metalness: 0.6, roughness: 0.3 });
+  for (const s of [-1, 1]) M.box(arch, 0.3, 1.9, 0.3, s * 1.6, 0.06, 2.3);
+  M.box(arch, 3.5, 0.4, 0.32, 0, 1.96, 2.3); M.box(gold, 2.0, 0.18, 0.34, 0, 2.06, 2.3);
+  for (let i = 0; i < 6; i++) person(M, -2 + i * 0.8, 0.95 + (i % 2) * 0.2, i * 1.1, ["#e63946", "#3a86ff", "#ffbe0b", "#06d6a0", "#8338ec", "#fb5607"][i]);
+};
+
+G.gas_station = (M, P, W, D) => {
+  lot(M, P, W, D, P.asphalt);
+  const red = M.mat("brandRed", "#d62828"), white = P.white, glowW = M.mat("canopyLight", "#ffffff", { emissive: "#fff6d5", emissiveIntensity: 0.9 });
+  for (const [x, z] of [[-1.3, -0.6], [1.3, -0.6], [-1.3, 0.9], [1.3, 0.9]]) M.box(white, 0.16, 1.7, 0.16, x, 0.06, z);
+  M.box(red, 3.3, 0.22, 2.2, 0, 1.76, 0.15); M.box(white, 3.34, 0.06, 2.24, 0, 1.82, 0.15); M.box(glowW, 3.0, 0.02, 1.9, 0, 1.75, 0.15);
+  for (const x of [-0.6, 0.6]) {
+    M.box(P.concrete, 0.4, 0.12, 1.2, x, 0.06, 0.15);
+    for (const z of [-0.2, 0.5]) { M.box(white, 0.26, 0.6, 0.2, x, 0.18, z); M.box(red, 0.27, 0.1, 0.21, x, 0.66, z); M.box(M.mat("screen", "#1b263b", { emissive: "#4cc9f0", emissiveIntensity: 0.5 }), 0.18, 0.1, 0.01, x, 0.5, z + 0.105); }
+  }
+  // shop + price pylon
+  M.box(M.mat("shopWall", "#f1faee"), 1.8, 1.1, 0.9, 1.6, 0.06, -1.3); M.box(P.glassLit, 1.2, 0.6, 0.05, 1.6, 0.2, -0.83); M.box(red, 1.9, 0.15, 1.0, 1.6, 1.16, -1.3);
+  M.box(red, 0.5, 2.3, 0.15, -2.4, 0.06, 1.4); for (let i = 0; i < 3; i++) M.box(M.mat("digits", "#111", { emissive: "#ffd60a", emissiveIntensity: 0.8 }), 0.38, 0.18, 0.02, -2.4, 1.6 - i * 0.3, 1.48);
+  parkedCar(M, P, -0.25, 0.25, 0, "#457b9d"); parkedCar(M, P, 0.95, 0.4, Math.PI, "#f1f3f5");
+};
+
+G.cinema = (M, P, W, D) => {
+  lot(M, P, W, D);
+  const wall = M.mat("wall", "#2b2d42"), accent = M.mat("accent", "#ef233c"), marquee = M.mat("marquee", "#ffd166", { emissive: "#ffb703", emissiveIntensity: 0.9 });
+  M.box(wall, 5.0, 2.6, 3.6, 0, 0.06, -0.8); M.box(accent, 5.06, 0.2, 3.66, 0, 2.66, -0.8);
+  M.box(P.glassLit, 2.4, 1.0, 0.05, 0, 0.12, 1.02); for (let i = 0; i <= 4; i++) M.box(P.metal, 0.05, 1.0, 0.07, -1.2 + i * 0.6, 0.12, 1.03);
+  M.box(accent, 3.4, 0.12, 1.0, 0, 1.25, 1.45); M.box(marquee, 3.2, 0.35, 0.08, 0, 1.4, 1.95);
+  for (let i = 0; i < 14; i++) M.sphere(M.mat("bulbs", "#fff3c4", { emissive: "#ffe8a3", emissiveIntensity: 1.2 }), 0.035, -1.6 + i * 0.246, 1.6, 1.98, 6);
+  const posters = ["#4361ee", "#f72585", "#4cc9f0", "#7209b7"];
+  posters.forEach((c, i) => { M.box(P.frame, 0.5, 0.75, 0.04, -2.1 + i * 1.4 - (i > 1 ? 0 : 0), 1.3, 1.02 + 0); M.box(M.mat("poster" + i, c, { emissive: c, emissiveIntensity: 0.35 }), 0.42, 0.66, 0.05, -2.1 + i * 1.4, 1.34, 1.03); });
+  M.box(accent, 0.6, 2.0, 0.15, 2.2, 1.0, 1.1); M.box(marquee, 0.4, 1.7, 0.16, 2.2, 1.15, 1.12);
+  for (let i = 0; i < 4; i++) person(M, -1.2 + i * 0.7, 2.0 + (i % 2) * 0.3, 3.0 + i, ["#ffbe0b", "#3a86ff", "#ff006e", "#8ac926"][i]);
+  M.box(M.mat("carpet", "#9d0208"), 1.4, 0.02, 1.2, 0, 0.065, 1.8);
+};
+
+G.hotel = (M, P, W, D) => {
+  lot(M, P, W, D);
+  const wall = M.mat("wall", "#f4ede1"), frame = M.mat("hframe", "#8a6f52"), floors = 7, fh = 0.95;
+  const w = W * 0.62, d = D * 0.5, z = -D * 0.15;
+  M.box(frame, w + 0.6, 1.0, d + 0.5, 0, 0.06, z); M.box(P.glassLit, w, 0.75, 0.05, 0, 0.15, z + d / 2 + 0.26);
+  M.box(wall, w, floors * fh, d, 0, 1.06, z);
+  facadeWindows(M, P, { w, d, z, y0: 1.06, floors, fh, spacing: 0.75, ww: 0.42, wh: 0.55, lit: 0.55, seed: 71, skipDoor: false });
+  for (let f = 0; f < floors; f++) M.box(frame, w + 0.04, 0.05, d + 0.04, 0, 1.06 + f * fh, z);
+  M.box(frame, w + 0.2, 0.3, d + 0.2, 0, 1.06 + floors * fh, z);
+  M.box(M.mat("hsign", "#c9a227", { emissive: "#ffd166", emissiveIntensity: 0.7, metalness: 0.6 }), w * 0.6, 0.35, 0.06, 0, 1.06 + floors * fh + 0.35, z + d / 2);
+  // entrance canopy, flags, pool
+  M.box(frame, 1.6, 0.08, 1.2, 0, 1.0, z + d / 2 + 0.85); for (const s of [-1, 1]) M.cyl(P.metal, 0.03, 0.03, 0.95, s * 0.7, 0.06, z + d / 2 + 1.35, 8);
+  ["#e63946", "#2a9d8f", "#ffb703"].forEach((c, i) => { M.cyl(P.metal, 0.02, 0.02, 2.0, -W / 2 + 0.4 + i * 0.35, 0.06, D / 2 - 0.4, 6); M.box(M.mat("flag" + i, c), 0.3, 0.2, 0.02, -W / 2 + 0.55 + i * 0.35, 1.8, D / 2 - 0.4); });
+  M.box(P.white, 1.6, 0.12, 1.0, W / 2 - 1.1, 0.06, D / 2 - 0.75); M.box(P.water, 1.45, 0.13, 0.85, W / 2 - 1.1, 0.07, D / 2 - 0.75);
+  parkedCar(M, P, 0, z + d / 2 + 1.5, Math.PI / 2, "#1b1b1b");
+};
+
+G.clinic = (M, P, W, D) => {
+  lot(M, P, W, D);
+  const wall = M.mat("wall", "#f8f9fa"), blue = M.mat("cblue", "#4ea8de"), red = M.mat("cross", "#e63946", { emissive: "#e63946", emissiveIntensity: 0.4 });
+  M.box(wall, 3.0, 1.9, 2.0, 0, 0.06, -0.6); M.box(blue, 3.06, 0.15, 2.06, 0, 1.96, -0.6); M.box(blue, 3.04, 0.25, 0.04, 0, 0.9, 0.42);
+  facadeWindows(M, P, { w: 3.0, d: 2.0, z: -0.6, y0: 0.06, floors: 2, fh: 0.95, spacing: 0.8, ww: 0.5, wh: 0.5, seed: 81 });
+  M.box(P.glass, 0.9, 0.8, 0.05, 0, 0.06, 0.42); M.box(blue, 1.4, 0.06, 0.8, 0, 0.95, 0.75);
+  M.box(red, 0.5, 0.14, 0.06, 0, 1.55, 0.44); M.box(red, 0.14, 0.5, 0.06, 0, 1.37, 0.44);
+  // ambulance
+  const amb = M.mat("amb", "#ffffff", { roughness: 0.4 });
+  M.box(amb, 0.62, 0.55, 1.4, 1.1, 0.1, 1.25); M.box(P.glass, 0.58, 0.2, 0.05, 1.1, 0.42, 1.96); M.box(red, 0.64, 0.08, 1.2, 1.1, 0.4, 1.2);
+  M.box(M.mat("siren", "#4361ee", { emissive: "#4361ee", emissiveIntensity: 1 }), 0.3, 0.06, 0.12, 1.1, 0.65, 1.7);
+  for (const a of [-0.3, 0.3]) for (const b of [-0.45, 0.45]) M.cyl(P.dark, 0.12, 0.12, 0.08, 1.1 + a, 0.12, 1.25 + b, 12, 0, Math.PI / 2);
+  bench(M, P, -1.1, 1.2, 0); tree(M, P, -1.6, 1.6, 0.6);
+};
+
+G.sports_ground = (M, P, W, D) => {
+  lot(M, P, W, D, M.mat("trackRed", "#b5473a", { roughness: 1 }));
+  const turf = M.mat("turf", "#3f9b4b", { roughness: 1 }), court = M.mat("court", "#3d5a80", { roughness: 0.9 });
+  M.box(turf, W * 0.55, 0.03, D * 0.85, -W * 0.2, 0.06, 0);
+  M.box(P.white, W * 0.55, 0.035, 0.04, -W * 0.2, 0.065, 0); M.add(P.white, new THREE.TorusGeometry(0.4, 0.02, 4, 24), -W * 0.2, 0.09, 0, 0, Math.PI / 2);
+  for (const s of [-1, 1]) { const gz = s * D * 0.42; M.box(P.white, 0.04, 0.45, 0.04, -W * 0.2 - 0.45, 0.06, gz); M.box(P.white, 0.04, 0.45, 0.04, -W * 0.2 + 0.45, 0.06, gz); M.box(P.white, 0.94, 0.04, 0.04, -W * 0.2, 0.49, gz); }
+  M.box(court, W * 0.33, 0.03, D * 0.6, W * 0.3, 0.06, 0);
+  for (const s of [-1, 1]) { M.cyl(P.metal, 0.03, 0.03, 1.2, W * 0.3, 0.06, s * D * 0.27, 6); M.box(P.white, 0.4, 0.28, 0.03, W * 0.3, 1.2, s * D * 0.26); M.add(M.mat("rim", "#fb5607"), new THREE.TorusGeometry(0.08, 0.012, 4, 14), W * 0.3, 1.08, s * D * 0.24, 0, Math.PI / 2); }
+  // fence
+  for (const s of [-1, 1]) { M.box(M.mat("fence", "#adb5bd", { opacity: 0.5 }), W, 0.6, 0.02, 0, 0.06, s * (D / 2 - 0.05)); M.box(M.mat("fence", "#adb5bd", { opacity: 0.5 }), 0.02, 0.6, D, s * (W / 2 - 0.05), 0.06, 0); }
+  M.sphere(P.white, 0.06, -W * 0.2 + 0.3, 0.12, 0.2, 8);
+  for (let i = 0; i < 4; i++) person(M, -W * 0.2 - 0.6 + i * 0.4, -0.8 + (i % 2) * 1.2, i * 1.3, i % 2 ? "#e63946" : "#3a86ff");
+  person(M, W * 0.3, 0.5, 3.1, "#ffbe0b");
+};
+
+G.flower_bed = (M, P) => {
+  M.cyl(M.mat("kerbF", "#c9c4b8"), 0.8, 0.82, 0.16, 0, 0, 0, 20); M.cyl(M.mat("soil", "#5b3a29"), 0.72, 0.72, 0.17, 0, 0, 0, 20);
+  flowers(M, 0, 0, 14, 0.6); M.ico(P.leaf2, 0.22, 0, 0.3, 0, 1);
+};
+
+G.bench_deco = (M, P) => {
+  M.box(P.paving, 1.9, 0.05, 1.9, 0, 0, 0);
+  bench(M, P, 0, 0.3, 0); bench(M, P, 0, -0.4, Math.PI); lamp(M, P, 0.7, 0.75);
+  M.cyl(P.dark, 0.12, 0.1, 0.35, -0.75, 0.05, 0.7, 10);
+};
+
 // ───────────────────────── Avatars & vehicles ─────────────────────────
 function avatar(id) {
   const M = new Model(); const P = palette(M);
@@ -654,6 +914,118 @@ function bus() {
   return M;
 }
 
+// ───────────────────────── Detailed vehicles (front = +z) ─────────────────────────
+/** Extrudes a side profile (z, y points) across the car width with rounded (bevelled) edges. */
+function profile(M, mat, pts, width, x = 0, bevel = 0.03) {
+  const sh = new THREE.Shape(); pts.forEach(([z, y], i) => (i ? sh.lineTo(z, y) : sh.moveTo(z, y))); sh.closePath();
+  const g = new THREE.ExtrudeGeometry(sh, { depth: width - bevel * 2, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 4 });
+  g.translate(0, 0, -(width - bevel * 2) / 2); g.rotateY(-Math.PI / 2);
+  M.add(mat, g, x, 0, 0);
+}
+function wheels(M, P, xs, zs, r = 0.13) {
+  const tire = M.mat("tire", "#1d1d1f", { roughness: 0.9 }), rim = M.mat("rim", "#c7ccd1", { roughness: 0.3, metalness: 0.9 });
+  for (const x of xs) for (const z of zs) { M.cyl(tire, r, r, 0.1, x, r, z, 18, 0, Math.PI / 2); M.cyl(rim, r * 0.58, r * 0.58, 0.105, x, r, z, 12, 0, Math.PI / 2); }
+}
+function carLights(M, w, zf, zr, y = 0.27, yr = 0.29) {
+  const head = M.mat("headlight", "#fffbe8", { emissive: "#fff1c1", emissiveIntensity: 1.2, roughness: 0.2 });
+  const tail = M.mat("taillight", "#b3001b", { emissive: "#ff1f3d", emissiveIntensity: 0.35, roughness: 0.3 });
+  for (const s of [-1, 1]) { M.box(head, 0.13, 0.06, 0.03, s * (w / 2 - 0.1), y, zf); M.box(tail, 0.14, 0.06, 0.03, s * (w / 2 - 0.09), yr, zr); }
+}
+function plates(M, P, zf, zr, y = 0.17) { const pl = M.mat("plate", "#f8f9fa", { roughness: 0.5 }); M.box(pl, 0.2, 0.06, 0.02, 0, y, zf); M.box(pl, 0.2, 0.06, 0.02, 0, y, zr); }
+
+function sedan(color, kind = "sedan") {
+  const M = new Model(); const P = palette(M);
+  const body = M.mat("body", color, { roughness: 0.25, metalness: 0.55 }), trimD = M.mat("trimDark", "#202326", { roughness: 0.6 });
+  const W = kind === "suv" ? 0.7 : 0.64;
+  const L = kind === "hatch" ? 0.62 : kind === "suv" ? 0.74 : 0.74;
+  if (kind === "suv") {
+    profile(M, body, [[-L, 0.14], [L, 0.14], [L + 0.02, 0.36], [L - 0.1, 0.46], [-L + 0.04, 0.47], [-L - 0.01, 0.36]], W);
+    profile(M, P.glass, [[0.36, 0.46], [0.16, 0.7], [-0.6, 0.71], [-0.7, 0.47]], W - 0.07, 0, 0.02);
+    M.box(body, W - 0.08, 0.04, 0.82, 0, 0.71, -0.23); for (const s of [-1, 1]) M.box(trimD, 0.03, 0.03, 0.8, s * (W / 2 - 0.08), 0.75, -0.23);
+    wheels(M, P, [-W / 2 + 0.04, W / 2 - 0.04], [-0.46, 0.46], 0.15);
+  } else if (kind === "hatch") {
+    profile(M, body, [[-L, 0.12], [L, 0.12], [L + 0.02, 0.3], [L - 0.1, 0.36], [-L + 0.02, 0.38], [-L - 0.01, 0.3]], W);
+    profile(M, P.glass, [[0.3, 0.36], [0.08, 0.56], [-0.46, 0.57], [-0.6, 0.38]], W - 0.07, 0, 0.02);
+    M.box(body, W - 0.08, 0.035, 0.5, 0, 0.56, -0.19);
+    wheels(M, P, [-W / 2 + 0.04, W / 2 - 0.04], [-0.38, 0.4]);
+  } else {
+    profile(M, body, [[-L, 0.12], [L, 0.12], [L + 0.02, 0.29], [L - 0.12, 0.35], [-L + 0.06, 0.37], [-L - 0.01, 0.3]], W);
+    profile(M, P.glass, [[0.3, 0.35], [0.06, 0.55], [-0.36, 0.555], [-0.56, 0.37]], W - 0.07, 0, 0.02);
+    M.box(body, W - 0.08, 0.035, 0.42, 0, 0.555, -0.15);
+    wheels(M, P, [-W / 2 + 0.04, W / 2 - 0.04], [-0.46, 0.46]);
+  }
+  for (const s of [-1, 1]) { M.box(body, 0.04, 0.17, 0.035, s * (W / 2 - 0.05), 0.37, -0.06); M.box(body, 0.06, 0.05, 0.07, s * (W / 2 + 0.01), 0.4, 0.26); } // B-pillars, mirrors
+  M.box(trimD, W - 0.06, 0.08, 0.06, 0, 0.12, L + 0.0); M.box(trimD, W - 0.06, 0.08, 0.06, 0, 0.12, -L - 0.0); // bumpers
+  M.box(trimD, W * 0.45, 0.06, 0.02, 0, 0.24, L + 0.03); // grille
+  carLights(M, W, L + 0.025, -L - 0.025, kind === "suv" ? 0.33 : 0.25, kind === "suv" ? 0.36 : 0.28);
+  plates(M, P, L + 0.035, -L - 0.035);
+  if (kind === "taxi") {
+    const sign = M.mat("taxiSign", "#fffbe6", { emissive: "#ffd60a", emissiveIntensity: 0.8 });
+    M.box(sign, 0.28, 0.08, 0.12, 0, 0.59, -0.15);
+    const check = M.mat("checker", "#1b1b1b");
+    for (let i = 0; i < 6; i++) for (const s of [-1, 1]) if (i % 2) M.box(check, 0.005, 0.04, 0.08, s * (W / 2 + 0.002), 0.27, -0.24 + i * 0.08);
+  }
+  if (kind === "police") {
+    const blue = M.mat("policeBlue", "#1d3557"), lr = M.mat("lightRed", "#ff1744", { emissive: "#ff1744", emissiveIntensity: 1 }), lb = M.mat("lightBlue", "#2979ff", { emissive: "#2979ff", emissiveIntensity: 1 });
+    for (const s of [-1, 1]) M.box(blue, 0.006, 0.09, 0.8, s * (W / 2 + 0.003), 0.24, 0);
+    M.box(trimD, 0.4, 0.04, 0.1, 0, 0.575, -0.12); M.box(lr, 0.17, 0.05, 0.08, -0.1, 0.6, -0.12); M.box(lb, 0.17, 0.05, 0.08, 0.1, 0.6, -0.12);
+  }
+  return M;
+}
+function van(color) {
+  const M = new Model(); const P = palette(M);
+  const body = M.mat("body", color, { roughness: 0.35, metalness: 0.3 }), trimD = M.mat("trimDark", "#202326");
+  profile(M, body, [[-0.86, 0.14], [0.86, 0.14], [0.88, 0.4], [0.62, 0.78], [-0.86, 0.82]], 0.7);
+  profile(M, P.glass, [[0.84, 0.42], [0.62, 0.74], [0.42, 0.75], [0.42, 0.43]], 0.72, 0, 0.0);
+  M.box(trimD, 0.66, 0.09, 0.06, 0, 0.12, 0.87); M.box(trimD, 0.66, 0.09, 0.06, 0, 0.12, -0.87);
+  M.box(M.mat("logo", "#e63946"), 0.006, 0.18, 0.6, 0.355, 0.45, -0.25); M.box(M.mat("logo", "#e63946"), 0.006, 0.18, 0.6, -0.355, 0.45, -0.25);
+  wheels(M, P, [-0.31, 0.31], [-0.55, 0.55], 0.14); carLights(M, 0.7, 0.885, -0.88, 0.3, 0.32); plates(M, P, 0.89, -0.89);
+  return M;
+}
+function pickup(color) {
+  const M = new Model(); const P = palette(M);
+  const body = M.mat("body", color, { roughness: 0.3, metalness: 0.5 }), trimD = M.mat("trimDark", "#202326");
+  profile(M, body, [[-0.86, 0.15], [0.86, 0.15], [0.88, 0.38], [0.75, 0.46], [-0.86, 0.46]], 0.7);
+  profile(M, body, [[0.4, 0.46], [0.22, 0.72], [-0.2, 0.73], [-0.22, 0.46]], 0.68, 0, 0.02);
+  profile(M, P.glass, [[0.36, 0.48], [0.21, 0.69], [-0.18, 0.7], [-0.19, 0.48]], 0.7, 0, 0.0);
+  M.box(trimD, 0.6, 0.02, 0.6, 0, 0.47, -0.55); M.box(trimD, 0.68, 0.1, 0.06, 0, 0.13, 0.88); M.box(trimD, 0.68, 0.1, 0.06, 0, 0.13, -0.88);
+  wheels(M, P, [-0.31, 0.31], [-0.55, 0.55], 0.16); carLights(M, 0.7, 0.885, -0.88, 0.33, 0.36); plates(M, P, 0.89, -0.89);
+  return M;
+}
+function busDetailed() {
+  const M = new Model(); const P = palette(M);
+  const body = M.mat("body", "#f4c430", { roughness: 0.4, metalness: 0.2 }), stripe = M.mat("stripe", "#1d3557"), trimD = M.mat("trimDark", "#202326");
+  profile(M, body, [[-1.45, 0.14], [1.45, 0.14], [1.48, 0.95], [1.38, 1.02], [-1.45, 1.02]], 0.78, 0, 0.05);
+  for (const s of [-1, 1]) {
+    M.box(P.glass, 0.03, 0.32, 2.4, s * 0.41, 0.58, -0.1);
+    for (let i = 0; i < 7; i++) M.box(body, 0.035, 0.32, 0.05, s * 0.415, 0.58, -1.25 + i * 0.37);
+    M.box(stripe, 0.03, 0.07, 2.9, s * 0.41, 0.36, 0);
+  }
+  M.box(P.glass, 0.7, 0.42, 0.02, 0, 0.5, 1.475); M.box(M.mat("dest", "#111", { emissive: "#ffb703", emissiveIntensity: 0.8 }), 0.5, 0.08, 0.02, 0, 0.94, 1.48);
+  M.box(M.mat("doorB", "#2b2d42"), 0.03, 0.62, 0.35, 0.415, 0.2, 1.05); M.box(M.mat("doorB", "#2b2d42"), 0.03, 0.62, 0.35, 0.415, 0.2, -0.2);
+  M.box(trimD, 0.74, 0.1, 0.06, 0, 0.13, 1.47); M.box(trimD, 0.74, 0.1, 0.06, 0, 0.13, -1.47);
+  wheels(M, P, [-0.35, 0.35], [-0.95, 0.95], 0.16); carLights(M, 0.78, 1.49, -1.47, 0.28, 0.3);
+  return M;
+}
+function truck() {
+  const M = new Model(); const P = palette(M);
+  const cab = M.mat("body", "#457b9d", { roughness: 0.35, metalness: 0.4 }), box = M.mat("container", "#f1f3f5", { roughness: 0.7 }), trimD = M.mat("trimDark", "#202326");
+  profile(M, cab, [[0.75, 0.2], [1.25, 0.2], [1.27, 0.62], [1.12, 0.92], [0.75, 0.94]], 0.76, 0, 0.04);
+  M.box(P.glass, 0.7, 0.24, 0.02, 0, 0.66, 1.2);
+  M.box(box, 0.8, 0.95, 1.85, 0, 0.24, -0.25); for (let i = 0; i < 6; i++) M.box(M.mat("rib", "#ced4da"), 0.81, 0.95, 0.02, 0, 0.24, -1.1 + i * 0.34);
+  M.box(M.mat("logoT", "#2a9d8f"), 0.82, 0.25, 1.0, 0, 0.6, -0.25);
+  M.box(trimD, 0.8, 0.08, 2.4, 0, 0.14, 0.05);
+  wheels(M, P, [-0.34, 0.34], [-0.85, -0.5, 1.0], 0.17); carLights(M, 0.76, 1.29, -1.18, 0.35, 0.3);
+  return M;
+}
+export const VEHICLES = [
+  ["sedan_red", () => sedan("#c1121f")], ["sedan_blue", () => sedan("#1d4e89")], ["sedan_white", () => sedan("#f1f3f5")], ["sedan_black", () => sedan("#1b1b1e")], ["sedan_silver", () => sedan("#a9b1ba")],
+  ["hatch_green", () => sedan("#2a9d8f", "hatch")], ["hatch_orange", () => sedan("#f77f00", "hatch")], ["hatch_sky", () => sedan("#8ecae6", "hatch")],
+  ["suv_grey", () => sedan("#5c677d", "suv")], ["suv_maroon", () => sedan("#6a040f", "suv")], ["suv_olive", () => sedan("#606c38", "suv")],
+  ["taxi", () => sedan("#ffc300", "taxi")], ["police", () => sedan("#f8f9fa", "police")],
+  ["van_white", () => van("#f8f9fa")], ["pickup_blue", () => pickup("#3a6ea5")], ["bus", () => busDetailed()], ["truck", () => truck()],
+];
+
 // ───────────────────────── Export ─────────────────────────
 async function exportGLB(model, name, file) {
   const scene = model.toScene(name);
@@ -674,6 +1046,7 @@ for (const b of buildings) {
   total += await exportGLB(M, b.id, path.join(OUT, "buildings", `${b.id}.glb`));
 }
 for (const id of ["explorer", "scientist", "engineer", "architect", "programmer", "inventor"]) total += await exportGLB(avatar(id), id, path.join(OUT, "avatars", `${id}.glb`));
-for (const [n, c] of [["car_red", "#e63946"], ["car_blue", "#457b9d"], ["car_white", "#f1f3f5"], ["car_green", "#2a9d8f"]]) total += await exportGLB(car(c), n, path.join(OUT, "vehicles", `${n}.glb`));
-total += await exportGLB(bus(), "bus", path.join(OUT, "vehicles", "bus.glb"));
-console.log(`Generated ${buildings.length} buildings, 6 avatars, 5 vehicles — ${(total / 1024).toFixed(0)} KB total → ${path.relative(ROOT, OUT)}`);
+for (const [n, make] of VEHICLES) total += await exportGLB(make(), n, path.join(OUT, "vehicles", `${n}.glb`));
+// Old simple cars are no longer used by the client.
+for (const old of ["car_red", "car_blue", "car_white", "car_green"]) fs.rmSync(path.join(OUT, "vehicles", `${old}.glb`), { force: true });
+console.log(`Generated ${buildings.length} buildings, 6 avatars, ${VEHICLES.length} vehicles — ${(total / 1024).toFixed(0)} KB total → ${path.relative(ROOT, OUT)}`);

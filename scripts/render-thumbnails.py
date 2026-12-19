@@ -10,7 +10,7 @@ with sync_playwright() as p:
     pg = b.new_page()
     logs = []
     pg.on("console", lambda m: logs.append(m.text))
-    pg.goto("http://127.0.0.1:5173/dev/thumbs")
+    pg.goto("http://127.0.0.1:5173/dev/thumbs" + (sys.argv[2] if len(sys.argv) > 2 else ""))
     pg.wait_for_function("window.__thumbs !== undefined || document.getElementById('thumb-status')?.textContent.startsWith('error')", timeout=180000)
     data = pg.evaluate("window.__thumbs")
     if not data:

@@ -11,6 +11,8 @@ export default function DevThumbs() {
       const items = [
         ...cat.buildings.map((b) => ({ name: b.id, url: b.assetPath, kind: "building" as const })),
         ...["explorer", "scientist", "engineer", "architect", "programmer", "inventor"].map((a) => ({ name: `avatar_${a}`, url: `/assets/avatars/${a}.glb`, kind: "avatar" as const })),
+        // ?vehicles=1 also renders the traffic models (for checking them, not used as thumbnails).
+        ...(location.search.includes("vehicles=1") ? ["sedan_red", "hatch_green", "suv_grey", "taxi", "police", "van_white", "pickup_blue", "bus", "truck"].map((v) => ({ name: `vehicle_${v}`, url: `/assets/vehicles/${v}.glb`, kind: "building" as const })) : []),
       ];
       const out = await renderThumbnails(items);
       (window as unknown as { __thumbs: unknown }).__thumbs = out;

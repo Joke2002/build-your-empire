@@ -1,11 +1,12 @@
-import { EV, type StudentCardDTO } from "@empire/shared";
+import { DECORATION_IDS, EV, ROAD_IDS, type StudentCardDTO } from "@empire/shared";
 import { prisma } from "../db.js";
 import { emitTo, isOnline, rooms } from "../realtime.js";
 import { keyedDebounce } from "../lib/concurrency.js";
 import type { LockedWallet } from "./economy.js";
 import type { ProgressEvents } from "./progression.js";
 
-const NON_BUILDINGS = ["road", "bridge", "tree", "streetlight"];
+/** Same rule as city stats: roads and decorations are not "buildings". */
+const NON_BUILDINGS = [...ROAD_IDS, ...DECORATION_IDS];
 
 /** Builds the teacher-dashboard card for many students with a few grouped queries. */
 export async function studentCards(where: { classId?: string; classIds?: string[]; studentId?: string }): Promise<StudentCardDTO[]> {

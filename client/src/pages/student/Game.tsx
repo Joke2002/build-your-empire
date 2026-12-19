@@ -197,7 +197,7 @@ export default function Game() {
       {questionsOpen && (
         <aside className="hud-panel absolute right-2 top-[4.5rem] z-10 flex max-h-[calc(100dvh-10.5rem)] w-[calc(100%-1rem)] flex-col rounded-2xl sm:right-3 sm:w-96 animate-in" data-testid="question-panel">
           <div className="flex items-center justify-between border-b border-white/8 px-4 py-2.5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white">{state.lesson ? <><span className="size-2 animate-pulse rounded-full bg-rose-400" /> {t("lessonLive")}: {state.lesson.lesson.title}</> : <><Sparkles className="size-4 text-amber-300" /> {t("practice")}</>}</div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">{state.lesson ? <><span className="size-2 animate-pulse rounded-full bg-rose-400" /> {t("lessonLive")}: {state.lesson.lesson.title}</> : <><Sparkles className="size-4 text-amber-300" /> {t("questions")}</>}</div>
             <button onClick={() => setQuestionsOpen(false)} className="rounded-lg p-1 text-slate-400 hover:bg-white/10" aria-label={t("close")}><ChevronDown className="size-4" /></button>
           </div>
           <div className="overflow-y-auto p-4"><QuestionsPanel state={state} onState={(f) => setState((s) => (s ? f(s) : s))} onAnswered={refresh} testsVersion={testsVersion} /></div>

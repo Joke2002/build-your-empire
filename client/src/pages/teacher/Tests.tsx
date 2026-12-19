@@ -237,9 +237,9 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
   const footer = step === 1
     ? <><Button variant="secondary" onClick={onClose}>{t("cancel")}</Button><Button disabled={!title.trim() || (courses.length > 0 && !courseId)} onClick={() => setStep(2)} data-testid="test-next">{t("next")} →</Button></>
     : <>
-        <span className="mr-auto text-sm text-slate-400">{t("testQuestionsN", { n: total })}{blocking > 0 && <span className="ml-2 text-rose-300">• {t("problemsCount", { n: blocking })}</span>}</span>
+        <span className="w-full text-sm text-slate-400 sm:mr-auto sm:w-auto">{t("testQuestionsN", { n: total })}{blocking > 0 && <span className="ml-2 text-rose-300">• {t("problemsCount", { n: blocking })}</span>}</span>
         {!test && <Button variant="secondary" onClick={() => setStep(1)}>← {t("back")}</Button>}
-        <Button loading={busy} disabled={!total || !title.trim() || blocking > 0} onClick={save} data-testid="save-test">{classIds.length ? <><Send className="size-4" /> {t("saveAndAssign")}</> : t("save")}</Button>
+        <Button loading={busy} disabled={!total || !title.trim() || blocking > 0} onClick={save} data-testid="save-test">{classIds.length ? <><Send className="size-4" /> <span className="sm:hidden">{t("save")}</span><span className="hidden sm:inline">{t("saveAndAssign")}</span></> : t("save")}</Button>
       </>;
 
   return (

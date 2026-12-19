@@ -79,22 +79,25 @@ export async function studentLessonView(studentId: string): Promise<StudentLesso
 export async function nextPracticeQuestion(studentId: string, courseId?: string): Promise<PublicQuestion | null> {
   const { classId, teacherId, economy } = await economyForStudent(studentId);
   const [assigned, courses] = await Promise.all([
-    prisma.quizAssignment.findMany({ where: { classId }, select: { quizId: true } }),
+    prisma.quizAssignment.findMany({ where: { classId }, select: { quizId: true, active: true } }),
     prisma.courseClass.findMany({ where: { classId }, select: { courseId: true } }),
   ]);
+  // Questions of a test that is open right now are kept for the test (no preview, no double reward).
+  const openTests = assigned.filter((a) => a.active).map((a) => a.quizId);
   const legacy = assigned.length ? [] : await prisma.quiz.findMany({ where: { classId }, select: { id: true } });
-  const quizIds = [...assigned.map((a) => a.quizId), ...legacy.map((q) => q.id)];
+  const closedTests = [...assigned.filter((a) => !a.active).map((a) => a.quizId), ...legacy.map((q) => q.id)];
   const courseIds = courses.map((c) => c.courseId);
   const answered = await prisma.studentAnswer.findMany({ where: { studentId, contextKey: "practice" }, select: { questionId: true } });
-  const scope = quizIds.length || courseIds.length
-    ? { OR: [...(quizIds.length ? [{ quizQuestions: { some: { quizId: { in: quizIds } } } }] : []), ...(courseIds.length ? [{ courseId: { in: courseIds } }] : [])] }
-    : {};
+  const scoped = courseIds.length || closedTests.length;
   const where = {
     archived: false,
     teacherId,
     id: { notIn: answered.map((a) => a.questionId) },
     ...(courseId ? { courseId } : {}),
-    ...scope,
+    AND: [
+      ...(scoped ? [{ OR: [...(courseIds.length ? [{ courseId: { in: courseIds } }] : []), ...(closedTests.length ? [{ quizQuestions: { some: { quizId: { in: closedTests } } } }] : [])] }] : []),
+      ...(openTests.length ? [{ NOT: { quizQuestions: { some: { quizId: { in: openTests } } } } }] : []),
+    ],
   };
   const count = await prisma.question.count({ where });
   if (!count) return null;

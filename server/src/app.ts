@@ -1,3 +1,4 @@
+import compression from "compression";
 import cors from "cors";
 import express from "express";
 import fs from "node:fs";
@@ -17,6 +18,8 @@ import { getDefinitions, invalidateDefinitions } from "./services/definitions.js
 
 export function createApp() {
   const app = express();
+  // gzip JSON, JS and 3D models: several times less data for phones on mobile networks.
+  app.use(compression({ threshold: 1024 }));
   app.set("trust proxy", 1); // behind the hosting provider's proxy: correct client IPs for rate limiting
   app.use(helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" },

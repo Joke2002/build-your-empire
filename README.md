@@ -23,13 +23,15 @@ Interface languages: **Kyrgyz (default)**, Russian, English.
 | 3D city: React Three Fiber, GLB models, instanced rendering, auto-tiling roads, cars + pedestrians, shadows, sky, territories, pan/rotate/zoom (mouse + touch), camera bounds, low/high quality | ✅ |
 | Construction: catalog (55 buildings, 8 categories), placement preview, footprint collision, rotation, move, upgrade, demolish (confirm + refund rule), road painting, territory expansion, inventory | ✅ server-validated |
 | Economy: server-side gold, row-locked wallet, transaction ledger, idempotent purchases, passive income computed on the server, teacher-configurable parameters | ✅ |
-| Questions: 8 types (multiple choice, true/false, numeric, short text, code output, find the error, ordering, image), subjects, difficulties, explanations, images (upload), time limits, custom rewards, quizzes assigned to classes | ✅ |
+| Questions: 8 types (multiple choice, true/false, numeric, short text, code output, find the error, ordering, image), difficulties, explanations, images (upload), time limits, custom rewards | ✅ |
+| Teacher load ("Нагрузка"): the teacher's own courses and the groups they are taught in; questions and tests belong to a course | ✅ |
+| Tests: paste questions from Word / a website / an AI chat (Kyrgyz, Russian, English formats and JSON are recognised, with a ready-made AI prompt), fix them in a preview, save, give to one or more groups now or later, open/close per group, per-student and per-question results; students take them in the game | ✅ |
 | Lessons over Socket.IO: same question / individual randomized / chosen difficulty; start, pause, resume, next, end; live per-student results; answers never sent before submission | ✅ |
 | Technology tree (19 techs, 10 categories) requiring knowledge **and** research points | ✅ |
 | City levels 1–5 (Village → Future Empire) based on knowledge, buildings, population, technologies and earnings | ✅ |
 | Daily + special missions, 8 achievements, streak bonus | ✅ |
 | Leaderboards: educational performance (default), correct answers, gold earned, technologies, city, missions; all-time / week / lesson | ✅ |
-| Analytics: accuracy by subject and difficulty, answers per day, hardest questions | ✅ |
+| Analytics: accuracy by course and difficulty, answers per day, hardest questions | ✅ |
 
 ### About the 3D assets — please read
 

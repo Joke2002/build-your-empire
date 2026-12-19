@@ -537,6 +537,15 @@ describe("Courses (teacher load), pasted tests and giving tests to groups", () =
     expect(qs.every((q) => q.courseId === state.courseId)).toBe(true);
   });
 
+  it("questions of an open test do not show up in practice", async () => {
+    const ids = (await prisma.quizQuestion.findMany({ where: { quizId: state.quizId } })).map((q) => q.questionId);
+    for (let i = 0; i < 15; i++) {
+      const r = await api().get("/api/play/practice").set(auth(state.s2));
+      expect(r.status).toBe(200);
+      if (r.body.question) expect(ids).not.toContain(r.body.question.id);
+    }
+  });
+
   it("student sees the test, answers it once per question, and the teacher sees results", async () => {
     const tests = await api().get("/api/play/tests").set(auth(state.s1));
     const mine = tests.body.find((x: any) => x.id === state.assignmentId);

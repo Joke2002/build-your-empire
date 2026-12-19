@@ -7,7 +7,7 @@ import { CHUNK_SIZE, GRID_SIZE, ROAD_IDS, TILE, buildingRect, footprintFor, vali
 import { Buildings, GhostModel } from "./Buildings";
 import { HALF, anchorFromPointer, tileFromWorld } from "./grid";
 import { Roads } from "./Roads";
-import { Pedestrians, Traffic } from "./Traffic";
+import { Pedestrians, Traffic, TrafficLights, useNetwork } from "./Traffic";
 
 export type CityMode =
   | { kind: "view" }
@@ -292,6 +292,7 @@ export function CityScene(props: CitySceneProps) {
   const roadTiles = useMemo(() => city.buildings.filter((b) => ROAD_IDS.includes(b.definitionId)).map((b) => ({ x: b.x, z: b.z })), [city.buildings]);
   const high = quality === "high";
   const hiddenId = mode.kind === "move" ? mode.buildingId : null;
+  const net = useNetwork(roadTiles);
 
   return (
     <Canvas
@@ -341,9 +342,10 @@ export function CityScene(props: CitySceneProps) {
       } : undefined} />
       <SelectedRoad city={city} selectedId={selectedId} />
       <Buildings buildings={city.buildings} defs={defs} quality={quality} onSelect={mode.kind === "view" ? (id) => onSelect?.(id) : undefined} selectedId={selectedId} hiddenId={hiddenId} />
+      <TrafficLights net={net} />
+      <Pedestrians net={net} count={high ? 40 : 16} />
       <Suspense fallback={null}>
-        <Traffic tiles={roadTiles} count={high ? 14 : 5} />
-        {high && <Pedestrians tiles={roadTiles} count={20} />}
+        <Traffic net={net} count={high ? 26 : 10} lite={!high} />
       </Suspense>
       <Interaction {...props} controls={controls} />
     </Canvas>

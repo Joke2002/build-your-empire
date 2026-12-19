@@ -197,5 +197,5 @@ export const AVATARS = [
   { id: "inventor", name: L("Futuristic Inventor", "Изобретатель будущего", "Келечектин ойлоп табуучусу"), color: "#b17cff" },
 ] as const;
 
-export const DECORATION_IDS = ["tree", "streetlight", "fountain"];
+export const DECORATION_IDS = ["tree", "streetlight", "fountain", "flower_bed", "bench"];
 export const ROAD_IDS = ["road", "bridge"];
