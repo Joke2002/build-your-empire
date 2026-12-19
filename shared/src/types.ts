@@ -51,6 +51,10 @@ export interface AnswerResult {
   newBalance: number;
   streak: number;
   alreadyAnswered?: boolean;
+  /** Progress of the city event this answer moved forward (if any). */
+  cityEvent?: { kind: string; progress: number; required: number; reward: number; justResolved: boolean } | null;
+  /** Points this answer added to the group project. */
+  projectPoints?: number;
 }
 
 export type LessonMode = "SAME" | "RANDOM" | "BY_DIFFICULTY";
@@ -112,6 +116,8 @@ export interface CityDTO {
   population: number;
   incomePerHour: number;
   researchPerHour: number;
+  /** 0..100 — homes with services nearby are happier and earn more. */
+  happiness: number;
 }
 
 export interface WalletDTO { gold: number; researchPoints: number; totalEarned: number }

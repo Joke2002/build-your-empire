@@ -31,6 +31,13 @@ Interface languages: **Kyrgyz (default)**, Russian, English.
 | City levels 1–5 (Village → Future Empire) based on knowledge, buildings, population, technologies and earnings | ✅ |
 | Daily + special missions, 8 achievements, streak bonus | ✅ |
 | Leaderboards: educational performance (default), correct answers, gold earned, technologies, city, missions; all-time / week / lesson | ✅ |
+| Group project (Ala-Too square, 5 stages) built by the whole group's correct answers; each stage pays every member a bonus; the monument stands next to every student's city | ✅ |
+| Mistake review: wrongly answered questions come back after 6 h / 1 day / 3 days (half gold) | ✅ |
+| City events (power outage, water shortage, traffic jam, storm, olympiad, festival) solved by correct answers; problems cut income by 25% until solved | ✅ |
+| Citizen happiness: homes with a school, clinic, park, shops and road nearby → income ×0.8…×1.2 | ✅ |
+| Day/night cycle (lit windows at night), real seasons (snow in winter, autumn colours) | ✅ |
+| Tests: deadline, time limit, per-student shuffling, results export to Excel (.xlsx) | ✅ |
+| `.github/workflows/keep-awake.yml` keeps the free Render server awake in school hours | ✅ |
 | Analytics: accuracy by course and difficulty, answers per day, hardest questions | ✅ |
 
 ### About the 3D assets — please read

@@ -1,5 +1,5 @@
 import {
-  ACHIEVEMENTS, CITY_LEVELS, DECORATION_IDS, ROAD_IDS, computeCityLevel, levelMultiplier,
+  ACHIEVEMENTS, CITY_LEVELS, DECORATION_IDS, ROAD_IDS, cityHappiness, computeCityLevel, levelMultiplier,
   type CityStats, type EconomyConfig, type MissionSeed, type Subject,
 } from "@empire/shared";
 import { config } from "../config.js";
@@ -22,15 +22,15 @@ export async function correctBySubject(tx: Tx, studentId: string): Promise<Recor
   return out;
 }
 
-export async function computeStats(tx: Tx, studentId: string): Promise<CityStats & { incomePerHour: number; researchPerHour: number }> {
+export async function computeStats(tx: Tx, studentId: string): Promise<CityStats & { incomePerHour: number; researchPerHour: number; happiness: number; roadTiles: number }> {
   const defs = await getDefinitions();
   const [city, correct, techs, wallet] = await Promise.all([
-    tx.city.findUnique({ where: { studentId }, select: { buildings: { select: { definitionId: true, level: true } } } }),
+    tx.city.findUnique({ where: { studentId }, select: { buildings: { select: { id: true, definitionId: true, level: true, x: true, z: true, rotation: true } } } }),
     tx.studentAnswer.count({ where: { studentId, isCorrect: true } }),
     tx.studentTechnology.count({ where: { studentId } }),
     tx.wallet.findUnique({ where: { studentId }, select: { totalEarned: true } }),
   ]);
-  let population = 0, buildings = 0, incomePerHour = 0, researchPerHour = 0;
+  let population = 0, buildings = 0, incomePerHour = 0, researchPerHour = 0, roadTiles = 0;
   const has = new Set<string>();
   for (const b of city?.buildings ?? []) {
     const d = defs.get(b.definitionId);
@@ -41,11 +41,16 @@ export async function computeStats(tx: Tx, studentId: string): Promise<CityStats
     researchPerHour += d.researchPerHour * m;
     has.add(b.definitionId);
     if (!ROAD_IDS.includes(b.definitionId) && !DECORATION_IDS.includes(b.definitionId)) buildings++;
+    else if (ROAD_IDS.includes(b.definitionId)) roadTiles++;
   }
+  // Citizens with schools, clinics, parks, shops and a road nearby are happier and earn more.
+  const happy = cityHappiness(city?.buildings ?? [], defs);
+  incomePerHour *= happy.incomeMultiplier;
   return {
     correctAnswers: correct, buildings, population, techs,
     totalEarned: wallet?.totalEarned ?? 0, hasBuildings: [...has],
     incomePerHour: Math.round(incomePerHour), researchPerHour: Math.round(researchPerHour),
+    happiness: happy.score, roadTiles,
   };
 }
 

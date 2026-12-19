@@ -1,4 +1,5 @@
-import { DIFFICULTY_RANK, EV, STREAK_LENGTH, type AnswerResult, type PublicQuestion } from "@empire/shared";
+import { DIFFICULTY_RANK, EV, PROJECT_POINTS, REVIEW_GOLD_SHARE, STREAK_LENGTH, type AnswerResult, type PublicQuestion } from "@empire/shared";
+import { addProjectPoints, advanceEvent, dueReviews } from "./life.js";
 import type { Lesson } from "../generated/prisma/client.js";
 import { isUniqueViolation, prisma, studentTransaction } from "../db.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/http.js";
@@ -6,7 +7,7 @@ import { emitTo, rooms } from "../realtime.js";
 import { collectPassiveIncome } from "./city.js";
 import { applyGold, applyResearch, economyForStudent, lockWallet } from "./economy.js";
 import { refreshProgress } from "./progression.js";
-import { gradeAnswer, pickForStudent, rewardFor, toPublicQuestion, type QuestionWithOptions } from "./questions.js";
+import { gradeAnswer, pickForStudent, rewardFor, seededShuffle, toPublicQuestion, type QuestionWithOptions } from "./questions.js";
 import { emitStudentProgress } from "./notify.js";
 
 const GRACE_MS = 3000;
@@ -122,7 +123,7 @@ export async function studentTests(studentId: string) {
   const { classId } = await economyForStudent(studentId);
   const list = await prisma.quizAssignment.findMany({
     where: { classId, active: true },
-    include: { quiz: { select: { id: true, title: true, description: true, course: { select: { name: true, color: true } }, _count: { select: { questions: { where: { question: { archived: false } } } } } } } },
+    include: { quiz: { select: { id: true, title: true, description: true, timeLimitMin: true, course: { select: { name: true, color: true } }, _count: { select: { questions: { where: { question: { archived: false } } } } } } } },
     orderBy: { assignedAt: "desc" },
   });
   const progress = list.length ? await prisma.studentAnswer.groupBy({ by: ["assignmentId", "isCorrect"], where: { studentId, assignmentId: { in: list.map((a) => a.id) } }, _count: true }) : [];
@@ -133,7 +134,8 @@ export async function studentTests(studentId: string) {
     return {
       id: a.id, title: a.quiz.title, description: a.quiz.description, courseName: a.quiz.course?.name ?? null, courseColor: a.quiz.course?.color ?? null,
       total, answered, correct: mine.find((p) => p.isCorrect)?._count ?? 0, done: total > 0 && answered >= total,
-      assignedAt: a.assignedAt, dueAt: a.dueAt,
+      assignedAt: a.assignedAt, dueAt: a.dueAt, timeLimitMin: a.quiz.timeLimitMin,
+      expired: !!a.dueAt && a.dueAt.getTime() < Date.now(),
     };
   });
 }
@@ -144,9 +146,19 @@ export async function studentTestView(studentId: string, assignmentId: string) {
   const { economy } = await economyForStudent(studentId);
   const answers = await prisma.studentAnswer.findMany({ where: { studentId, assignmentId: a.id }, select: { questionId: true, isCorrect: true, goldAwarded: true } });
   const done = new Set(answers.map((x) => x.questionId));
-  const questions = a.quiz.questions.map((x) => x.question);
-  const next = a.active ? questions.find((q) => !done.has(q.id)) : undefined;
+  let questions = a.quiz.questions.map((x) => x.question);
+  if (a.quiz.shuffle) questions = seededShuffle(questions, `${studentId}:${a.id}`);
+  // Time limit starts when the student opens the test for the first time.
+  let endsAt: Date | null = null;
+  if (a.quiz.timeLimitMin && a.active) {
+    await prisma.quizAttempt.createMany({ data: [{ assignmentId: a.id, studentId }], skipDuplicates: true });
+    const att = await prisma.quizAttempt.findUniqueOrThrow({ where: { assignmentId_studentId: { assignmentId: a.id, studentId } } });
+    endsAt = new Date(att.startedAt.getTime() + a.quiz.timeLimitMin * 60_000);
+  }
+  const expired = (!!a.dueAt && a.dueAt.getTime() < Date.now()) || (!!endsAt && endsAt.getTime() < Date.now());
+  const next = a.active && !expired ? questions.find((q) => !done.has(q.id)) : undefined;
   return {
+    endsAt: endsAt?.toISOString() ?? null, timeUp: expired && answers.length < questions.length,
     id: a.id, title: a.quiz.title, description: a.quiz.description, courseName: a.quiz.course?.name ?? null, active: a.active,
     total: questions.length, answered: answers.length, correct: answers.filter((x) => x.isCorrect).length, gold: answers.reduce((s, x) => s + x.goldAwarded, 0),
     index: next ? questions.indexOf(next) + 1 : questions.length,
@@ -158,7 +170,7 @@ export async function studentTestView(studentId: string, assignmentId: string) {
  * Validates and records an answer. Answers are graded on the server only; the unique
  * (student, question, context) constraint guarantees a single reward per question per context.
  */
-export async function submitAnswer(studentId: string, input: { questionId: string; lessonId?: string; assignmentId?: string; answer: unknown }): Promise<AnswerResult & { classId: string; lessonId: string | null }> {
+export async function submitAnswer(studentId: string, input: { questionId: string; lessonId?: string; assignmentId?: string; review?: boolean; answer: unknown }): Promise<AnswerResult & { classId: string; lessonId: string | null }> {
   const { classId, teacherId, economy } = await economyForStudent(studentId);
   const q = await prisma.question.findFirst({ where: { id: input.questionId, teacherId, archived: false }, include: { options: true } });
   if (!q) throw notFound("QUESTION_NOT_FOUND");
@@ -167,10 +179,14 @@ export async function submitAnswer(studentId: string, input: { questionId: strin
   let lessonId: string | null = null;
   let assignmentId: string | null = null;
   if (input.assignmentId) {
-    const a = await prisma.quizAssignment.findFirst({ where: { id: input.assignmentId, classId }, select: { id: true, active: true, dueAt: true, quizId: true } });
+    const a = await prisma.quizAssignment.findFirst({ where: { id: input.assignmentId, classId }, select: { id: true, active: true, dueAt: true, quizId: true, quiz: { select: { timeLimitMin: true } } } });
     if (!a) throw notFound("TEST_NOT_FOUND");
     if (!a.active) throw badRequest("TEST_CLOSED", "The teacher closed this test");
     if (a.dueAt && Date.now() > a.dueAt.getTime() + GRACE_MS) throw badRequest("TEST_CLOSED", "The deadline has passed");
+    if (a.quiz.timeLimitMin) {
+      const att = await prisma.quizAttempt.findUnique({ where: { assignmentId_studentId: { assignmentId: a.id, studentId } } });
+      if (att && Date.now() > att.startedAt.getTime() + a.quiz.timeLimitMin * 60_000 + GRACE_MS) throw badRequest("TIME_EXPIRED", "Time for this test is over");
+    }
     const inQuiz = await prisma.quizQuestion.findUnique({ where: { quizId_questionId: { quizId: a.quizId, questionId: q.id } } });
     if (!inQuiz) throw forbidden("QUESTION_NOT_ASSIGNED");
     contextKey = `test:${a.id}`;
@@ -186,10 +202,16 @@ export async function submitAnswer(studentId: string, input: { questionId: strin
     }
     contextKey = `lesson:${lesson.id}:${lesson.round}`;
     lessonId = lesson.id;
+  } else if (input.review) {
+    // Mistake review: only a question that is due again; each review step is rewarded once.
+    const openTests = (await prisma.quizAssignment.findMany({ where: { classId, active: true }, select: { quizId: true } })).map((x) => x.quizId);
+    const due = (await dueReviews(studentId, teacherId, openTests)).find((d) => d.questionId === q.id);
+    if (!due) throw badRequest("NOT_DUE_FOR_REVIEW");
+    contextKey = `review:${q.id}:${due.attempt}`;
   }
 
   const { correct, correctText } = gradeAnswer(q, input.answer);
-  const reward = correct ? rewardFor(q, economy) : 0;
+  const reward = correct ? Math.round(rewardFor(q, economy) * (input.review && !input.assignmentId && !input.lessonId ? REVIEW_GOLD_SHARE : 1)) : 0;
   const research = correct ? economy.researchPerCorrect[q.difficulty] : 0;
 
   try {
@@ -206,16 +228,21 @@ export async function submitAnswer(studentId: string, input: { questionId: strin
         await applyGold(tx, wallet, studentId, streakBonus, "STREAK_BONUS", `${streak} correct answers in a row`, { questionId: q.id });
       }
       if (research > 0) await applyResearch(tx, wallet, research);
+      const cityEvent = correct ? await advanceEvent(tx, studentId, wallet) : null;
       await collectPassiveIncome(tx, studentId, wallet, economy);
       const progress = await refreshProgress(tx, studentId, wallet, economy);
-      return { wallet, streak, streakBonus, progress };
+      return { wallet, streak, streakBonus, progress, cityEvent };
     });
+    if (correct) await addProjectPoints(classId, studentId, q.difficulty).catch((e) => console.error("project points failed", e));
+    if (out.cityEvent) emitTo(rooms.student(studentId), EV.CITY_EVENT, out.cityEvent);
     emitTo(rooms.classTeachers(classId), EV.ANSWER_SUBMITTED, { studentId, questionId: q.id, lessonId, assignmentId, correct, gold: reward + out.streakBonus });
     if (reward + out.streakBonus > 0) emitTo(rooms.classTeachers(classId), EV.GOLD_AWARDED, { studentId, amount: reward + out.streakBonus, balance: out.wallet.gold });
     await emitStudentProgress(studentId, classId, out.wallet, out.progress);
     return {
       correct, goldAwarded: reward, streakBonus: out.streakBonus, researchAwarded: research,
       explanation: q.explanation, correctAnswerText: correctText, newBalance: out.wallet.gold, streak: out.streak,
+      cityEvent: out.cityEvent ? { kind: out.cityEvent.kind, progress: out.cityEvent.progress, required: out.cityEvent.required, reward: out.cityEvent.reward, justResolved: out.cityEvent.justResolved } : null,
+      projectPoints: correct ? PROJECT_POINTS[q.difficulty] : 0,
       classId, lessonId,
     };
   } catch (e) {

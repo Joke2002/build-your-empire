@@ -4,8 +4,8 @@ import { useT } from "../i18n";
 import { Badge, Button, cx, fmt } from "./ui";
 
 /** Information panel for a selected building (name, price, level, function, upgrade, move, rotate, demolish). */
-export function BuildingPanel({ b, def, gold, refundPercent, readOnly, onClose, onUpgrade, onMove, onRotate, onDemolish, busy, className }: {
-  b: PlacedBuilding; def: BuildingDefinitionDTO; gold?: number; refundPercent: number; readOnly?: boolean; busy?: boolean; className?: string;
+export function BuildingPanel({ b, def, gold, refundPercent, readOnly, onClose, onUpgrade, onMove, onRotate, onDemolish, busy, className, extra }: {
+  b: PlacedBuilding; def: BuildingDefinitionDTO; gold?: number; refundPercent: number; readOnly?: boolean; busy?: boolean; className?: string; extra?: React.ReactNode;
   onClose: () => void; onUpgrade?: () => void; onMove?: () => void; onRotate?: () => void; onDemolish?: () => void;
 }) {
   const { t, loc } = useT();
@@ -37,6 +37,7 @@ export function BuildingPanel({ b, def, gold, refundPercent, readOnly, onClose, 
           <dd className="mt-0.5 space-y-0.5">{lines.length ? lines.map((l) => <div key={l.label} className={cx("font-medium", l.tone)}>{l.label}: {l.value}</div>) : <span className="text-slate-400">{t("noIncome")}</span>}</dd>
         </div>
       </dl>
+      {extra}
       {!readOnly && (
         <div className="mt-3 grid grid-cols-4 gap-1.5 sm:mt-4 sm:gap-2">
           {onUpgrade && def.maxLevel > 1 && <Button size="sm" variant="gold" className="col-span-4" disabled={atMax || (gold !== undefined && gold < cost)} loading={busy} onClick={onUpgrade}><ArrowUpCircle className="size-4" /> {t("upgrade")} {!atMax && `(${fmt(cost)})`}</Button>}

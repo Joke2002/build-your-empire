@@ -213,6 +213,10 @@ const quizSchema = z.object({
   /** Groups to give the test to right away. */
   classIds: z.array(z.string()).max(100).optional(),
   questionIds: z.array(z.string()).max(300).default([]),
+  timeLimitMin: z.number().int().min(1).max(300).nullish(),
+  shuffle: z.boolean().default(false),
+  /** Deadline for the groups given the test now (ISO date-time). */
+  dueAt: z.string().datetime().nullish(),
   /** New questions created together with the test (e.g. pasted from an AI chat). */
   newQuestions: z.array(z.unknown()).max(300).default([]),
 });
@@ -273,8 +277,9 @@ contentRouter.post("/quizzes", ah(async (req, res) => {
     return tx.quiz.create({
       data: {
         teacherId: req.auth!.pid, title: b.title, description: b.description, courseId: b.courseId ?? null,
+        timeLimitMin: b.timeLimitMin ?? null, shuffle: b.shuffle,
         questions: { create: all.map((questionId, position) => ({ questionId, position })) },
-        assignments: { create: v.classIds.map((classId) => ({ classId })) },
+        assignments: { create: v.classIds.map((classId) => ({ classId, dueAt: b.dueAt ? new Date(b.dueAt) : null })) },
       },
       include: quizInclude,
     });
@@ -292,10 +297,10 @@ contentRouter.put("/quizzes/:id", ah(async (req, res) => {
     const created: string[] = [];
     for (const nq of v.newQuestions) created.push((await tx.question.create({ data: { teacherId: req.auth!.pid, ...questionData(nq) }, select: { id: true } })).id);
     await tx.quizQuestion.deleteMany({ where: { quizId: quiz.id } });
-    for (const classId of v.classIds) await tx.quizAssignment.upsert({ where: { quizId_classId: { quizId: quiz.id, classId } }, create: { quizId: quiz.id, classId }, update: {} });
+    for (const classId of v.classIds) await tx.quizAssignment.upsert({ where: { quizId_classId: { quizId: quiz.id, classId } }, create: { quizId: quiz.id, classId, dueAt: b.dueAt ? new Date(b.dueAt) : null }, update: {} });
     return tx.quiz.update({
       where: { id: quiz.id },
-      data: { title: b.title, description: b.description, courseId: b.courseId ?? null, questions: { create: [...v.ids, ...created].map((questionId, position) => ({ questionId, position })) } },
+      data: { title: b.title, description: b.description, courseId: b.courseId ?? null, timeLimitMin: b.timeLimitMin ?? null, shuffle: b.shuffle, questions: { create: [...v.ids, ...created].map((questionId, position) => ({ questionId, position })) } },
       include: quizInclude,
     });
   });
@@ -371,6 +376,7 @@ contentRouter.get("/assignments/:id/results", ah(async (req, res) => {
         answered: mine.length, correct, score: questions.length ? Math.round((correct / questions.length) * 100) : 0,
         gold: mine.reduce((s, x) => s + x.goldAwarded, 0),
         finishedAt: mine.length >= questions.length && mine.length ? new Date(Math.max(...mine.map((x) => x.answeredAt.getTime()))) : null,
+        answers: Object.fromEntries(mine.map((x) => [x.questionId, x.isCorrect])),
       };
     }),
     questions: questions.map((q) => {

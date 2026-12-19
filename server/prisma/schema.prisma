@@ -82,6 +82,8 @@ enum TransactionType {
   REFUND
   TERRITORY
   TEACHER_ADJUSTMENT
+  PROJECT_BONUS
+  EVENT_REWARD
 }
 
 enum MissionType {
@@ -159,6 +161,9 @@ model StudentProfile {
   missions      StudentMission[]
   achievements  StudentAchievement[]
   transactions  GoldTransaction[]
+  quizAttempts  QuizAttempt[]
+  contributions ProjectContribution[]
+  cityEvents    CityEvent[]
 }
 
 model Class {
@@ -179,6 +184,7 @@ model Class {
   quizzes               Quiz[]
   courses               CourseClass[]
   assignments           QuizAssignment[]
+  project               ClassProject?
 
   @@index([teacherId])
 }
@@ -284,6 +290,10 @@ model Quiz {
   course      Course?          @relation(fields: [courseId], references: [id], onDelete: SetNull)
   title       String
   description String           @default("")
+  /// Minutes a student has once they open the test (null = no limit).
+  timeLimitMin Int?
+  /// Each student gets the questions in their own order.
+  shuffle     Boolean          @default(false)
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @default(now()) @updatedAt
   questions   QuizQuestion[]
@@ -304,6 +314,7 @@ model QuizAssignment {
   assignedAt DateTime        @default(now())
   dueAt      DateTime?
   answers    StudentAnswer[]
+  attempts   QuizAttempt[]
 
   @@unique([quizId, classId])
   @@index([classId])
@@ -502,4 +513,54 @@ model StudentAchievement {
   unlockedAt    DateTime       @default(now())
 
   @@unique([studentId, achievementId])
+}
+
+/// When a student first opened an assigned test (for time limits).
+model QuizAttempt {
+  assignmentId String
+  assignment   QuizAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  studentId    String
+  student      StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  startedAt    DateTime       @default(now())
+
+  @@id([assignmentId, studentId])
+}
+
+/// The group's shared project (Ala-Too square), built with the group's correct answers.
+model ClassProject {
+  classId     String    @id
+  class       Class     @relation(fields: [classId], references: [id], onDelete: Cascade)
+  projectId   String    @default("ala_too")
+  points      Int       @default(0)
+  stage       Int       @default(0)
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+  contributions ProjectContribution[]
+}
+
+model ProjectContribution {
+  classId   String
+  project   ClassProject   @relation(fields: [classId], references: [classId], onDelete: Cascade)
+  studentId String
+  student   StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  points    Int            @default(0)
+
+  @@id([classId, studentId])
+}
+
+/// A problem (or opportunity) in a student's city that is solved by answering questions.
+model CityEvent {
+  id         String         @id @default(uuid())
+  studentId  String
+  student    StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  kind       String
+  required   Int
+  progress   Int            @default(0)
+  reward     Int
+  penalty    Boolean        @default(true)
+  createdAt  DateTime       @default(now())
+  expiresAt  DateTime
+  resolvedAt DateTime?
+
+  @@index([studentId, createdAt])
 }

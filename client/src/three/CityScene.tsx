@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
-import { MapControls, Sky } from "@react-three/drei";
+import { MapControls, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { MapControls as MapControlsImpl } from "three-stdlib";
 import { CHUNK_SIZE, GRID_SIZE, ROAD_IDS, TILE, buildingRect, footprintFor, validatePlacement, type BuildingDefinitionDTO, type CityDTO, type TerritoryDTO } from "@empire/shared";
@@ -8,6 +8,8 @@ import { Buildings, GhostModel } from "./Buildings";
 import { HALF, anchorFromPointer, tileFromWorld } from "./grid";
 import { Roads } from "./Roads";
 import { Pedestrians, Traffic, TrafficLights, useNetwork } from "./Traffic";
+import { Atmosphere } from "./Atmosphere";
+import type { DayNight, Season } from "../store/catalog";
 
 export type CityMode =
   | { kind: "view" }
@@ -32,6 +34,10 @@ export interface CitySceneProps {
   confirmRef?: React.MutableRefObject<(() => void) | null>;
   /** Reports whether a preview position exists and is valid (null = no preview yet). */
   onCandidate?: (c: { valid: boolean } | null) => void;
+  dayNight?: DayNight;
+  season?: Season;
+  /** The group project model shown north of the city (shared by the whole group). */
+  landmark?: string | null;
 }
 
 const SIZE = GRID_SIZE * TILE;
@@ -87,7 +93,7 @@ function Terrain({ territories, onTerritory, readOnly, unlockLabel }: { territor
     <group>
       <mesh rotation-x={-Math.PI / 2} position={[0, -0.05, 0]} receiveShadow>
         <planeGeometry args={[600, 600]} />
-        <meshStandardMaterial color="#5f8f45" roughness={1} />
+        <meshStandardMaterial name="grass" color="#5f8f45" roughness={1} />
       </mesh>
       {/* river south of the city */}
       <mesh rotation-x={-Math.PI / 2} position={[0, -0.02, HALF + 18]}>
@@ -104,7 +110,7 @@ function Terrain({ territories, onTerritory, readOnly, unlockLabel }: { territor
       </instancedMesh>
       <instancedMesh ref={leafRef} args={[undefined, undefined, trees.length]} castShadow>
         <coneGeometry args={[0.9, 2.2, 7]} />
-        <meshStandardMaterial color="#3f7a35" flatShading />
+        <meshStandardMaterial name="leaf" color="#3f7a35" flatShading />
       </instancedMesh>
       {territories.map((t) => {
         const cx = t.cx * csize - HALF + csize / 2, cz = t.cz * csize - HALF + csize / 2;
@@ -113,7 +119,7 @@ function Terrain({ territories, onTerritory, readOnly, unlockLabel }: { territor
             <mesh rotation-x={-Math.PI / 2} position={[cx, 0.005, cz]} receiveShadow
               onClick={(e) => { if (!t.unlocked && onTerritory && !readOnly) { e.stopPropagation(); onTerritory(t); } }}>
               <planeGeometry args={[csize - 0.15, csize - 0.15]} />
-              <meshStandardMaterial color={t.unlocked ? "#7fb35a" : "#7d8a72"} roughness={1} />
+              <meshStandardMaterial name={t.unlocked ? "grass" : "lockedGround"} color={t.unlocked ? "#7fb35a" : "#7d8a72"} roughness={1} />
             </mesh>
             {!t.unlocked && <PriceTag position={[cx, 2.2, cz]} text={`🔒 ${unlockLabel ? unlockLabel(t.cost) : t.cost}`} onClick={() => !readOnly && onTerritory?.(t)} />}
           </group>
@@ -304,24 +310,7 @@ export function CityScene(props: CitySceneProps) {
       onPointerMissed={() => mode.kind === "view" && onSelect?.(null)}
       style={{ touchAction: "none" }}
     >
-      <color attach="background" args={["#a9d3f2"]} />
-      <fog attach="fog" args={["#c4e0f5", 140, 380]} />
-      <Sky distance={4500} sunPosition={[80, 60, 40]} turbidity={6} rayleigh={1.2} mieCoefficient={0.004} />
-      <hemisphereLight args={["#e8f2ff", "#5f7f4a", 0.85]} />
-      <directionalLight
-        position={[60, 85, 40]}
-        intensity={2.1}
-        color="#fff4e0"
-        castShadow={high}
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-70}
-        shadow-camera-right={70}
-        shadow-camera-top={70}
-        shadow-camera-bottom={-70}
-        shadow-camera-far={260}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.04}
-      />
+      <Atmosphere high={high} dayNight={props.dayNight ?? "auto"} season={props.season ?? "summer"} />
       <MapControls
         ref={controls}
         makeDefault
@@ -347,7 +336,15 @@ export function CityScene(props: CitySceneProps) {
       <Suspense fallback={null}>
         <Traffic net={net} count={high ? 26 : 10} lite={!high} />
       </Suspense>
+      {props.landmark && <Suspense fallback={null}><Landmark url={props.landmark} /></Suspense>}
       <Interaction {...props} controls={controls} />
     </Canvas>
   );
+}
+
+/** The group's shared monument, north of the city across a small plaza. */
+function Landmark({ url }: { url: string }) {
+  const { scene } = useGLTF(url);
+  const obj = useMemo(() => scene.clone(true), [scene]);
+  return <primitive object={obj} position={[0, 0, -HALF - 9]} scale={1.15} />;
 }

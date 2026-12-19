@@ -23,6 +23,10 @@ export const EV = {
   ACHIEVEMENT_UNLOCKED: "achievement:unlocked",
   // tests given to a group
   TESTS_CHANGED: "tests:changed",
+  // group project & city events
+  PROJECT_UPDATED: "project:updated",
+  PROJECT_STAGE: "project:stage",
+  CITY_EVENT: "city:event",
   // client → server
   WATCH_CITY: "city:watch",
   UNWATCH_CITY: "city:unwatch",

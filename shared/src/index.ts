@@ -4,3 +4,4 @@ export * from "./tech.js";
 export * from "./rules.js";
 export * from "./events.js";
 export * from "./importer.js";
+export * from "./life.js";

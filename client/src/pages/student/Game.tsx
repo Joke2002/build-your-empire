@@ -1,22 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen, Building2, Check, ChevronDown, Coins, Construction, Cpu, FlaskConical, Landmark, LogOut, Menu as MenuIcon, Package, RotateCw,
-  Settings, Sparkles, Target, Trees, Trophy, Users, X,
+  Settings, Smile, Sparkles, Target, Trees, Trophy, Users, X,
 } from "lucide-react";
 import {
-  BUILDING_CATEGORIES, DECORATION_IDS, EV, ROAD_IDS, demolishRefund, type AnswerResult, type BuildingCategory, type BuildingDefinitionDTO,
+  BUILDING_CATEGORIES, DECORATION_IDS, EV, ROAD_IDS, cityHappiness, demolishRefund, type AnswerResult, type BuildingCategory, type BuildingDefinitionDTO,
   type CityDTO, type Localized, type PublicQuestion, type TerritoryDTO,
 } from "@empire/shared";
 import { BuildingPanel } from "../../components/BuildingPanel";
 import { ChangePasswordButton } from "../../components/ChangePassword";
 import { QuestionCard } from "../../components/QuestionCard";
+import { EventBanner, ProjectPanel, ServicesList, type CityEventView } from "../../components/LifePanels";
 import { TechTree, type TechNode } from "../../components/TechTree";
 import { AvatarImg, Badge, Button, ConfirmDialog, LanguageSwitcher, Modal, PageLoader, Select, cx, fmt, toast } from "../../components/ui";
-import { useT } from "../../i18n";
+import { translate, useLang, useT } from "../../i18n";
+const translateNow = (k: string, v?: Record<string, string | number>) => translate(useLang.getState().lang, k, v);
 import { api, ApiError } from "../../lib/api";
 import { getSocket } from "../../lib/socket";
 import { useAuth } from "../../store/auth";
-import { useCatalog, useQuality } from "../../store/catalog";
+import { currentSeason, useAtmosPrefs, useCatalog, useQuality } from "../../store/catalog";
 import { CityScene, type CityMode } from "../../three/CityScene";
 import { LeaderboardTable, LB_CATEGORIES } from "../teacher/Insights";
 
@@ -32,6 +34,7 @@ interface GameState {
   lesson: LessonView | null;
   economy: { demolishRefundPercent: number };
   stats: { correctAnswers: number; buildings: number; population: number; techs: number; totalEarned: number };
+  event: CityEventView | null;
   progress?: { levelUp?: { from: number; to: number }; missionsCompleted: { id: string; reward: number }[]; achievements: string[] };
 }
 
@@ -53,7 +56,11 @@ export default function Game() {
   const [selected, setSelected] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>(null);
   const [category, setCategory] = useState<BuildingCategory | "ALL">("ALL");
-  const [panel, setPanel] = useState<"questions" | "tech" | "missions" | "leaderboard" | "menu" | null>(null);
+  const [panel, setPanel] = useState<"questions" | "tech" | "missions" | "leaderboard" | "menu" | "project" | null>(null);
+  const atmos = useAtmosPrefs();
+  const [projectVersion, setProjectVersion] = useState(0);
+  const [landmark, setLandmark] = useState<string | null>(null);
+  useEffect(() => { api<{ asset: string }>("/play/project").then((p) => setLandmark(p.asset)).catch(() => {}); }, [projectVersion]);
   const [busy, setBusy] = useState(false);
   const [territory, setTerritory] = useState<TerritoryDTO | null>(null);
   const [demolish, setDemolish] = useState(false);
@@ -96,11 +103,18 @@ export default function Game() {
     s.on(EV.CITY_UPDATED, onCity);
     const onTests = () => setTestsVersion((v) => v + 1);
     s.on(EV.TESTS_CHANGED, onTests);
+    let projTimer: ReturnType<typeof setTimeout> | undefined;
+    const onProject = () => { clearTimeout(projTimer); projTimer = setTimeout(() => setProjectVersion((v) => v + 1), 2000); };
+    const onStage = (p: { title?: Localized; bonus?: number }) => { toast(t("projectStageToast", { s: loc(p.title), g: p.bonus ?? 0 }), "gold"); setProjectVersion((v) => v + 1); };
+    const onEvent = () => refresh();
+    s.on(EV.PROJECT_UPDATED, onProject);
+    s.on(EV.PROJECT_STAGE, onStage);
+    s.on(EV.CITY_EVENT, onEvent);
     s.on("connect", onLesson);
     return () => {
       s.off(EV.WALLET_UPDATED, onWallet);
       for (const ev of [EV.LESSON_STARTED, EV.LESSON_PAUSED, EV.LESSON_RESUMED, EV.LESSON_ENDED, EV.QUESTION_PUBLISHED]) s.off(ev, onLesson);
-      s.off(EV.MISSION_COMPLETED, onMission); s.off(EV.ACHIEVEMENT_UNLOCKED, onAch); s.off(EV.CITY_UPDATED, onCity); s.off(EV.TESTS_CHANGED, onTests); s.off("connect", onLesson);
+      s.off(EV.MISSION_COMPLETED, onMission); s.off(EV.ACHIEVEMENT_UNLOCKED, onAch); s.off(EV.CITY_UPDATED, onCity); s.off(EV.TESTS_CHANGED, onTests); s.off(EV.PROJECT_UPDATED, onProject); s.off(EV.PROJECT_STAGE, onStage); s.off(EV.CITY_EVENT, onEvent); clearTimeout(projTimer); s.off("connect", onLesson);
     };
   }, [catalog, loc, refresh, t]);
 
@@ -142,6 +156,7 @@ export default function Game() {
     return null;
   };
   const sel = city.buildings.find((b) => b.id === selected);
+  const homes = cityHappiness(city.buildings, byId).homes;
   const selDef = sel ? byId.get(sel.definitionId) : undefined;
   const liveQ = state.lesson?.lesson.status === "RUNNING" && state.lesson.question && !state.lesson.answered;
   const next = levelRule(city.level + 1);
@@ -151,6 +166,7 @@ export default function Game() {
       <div className="absolute inset-0" data-testid="city-canvas">
         <CityScene
           city={city} defs={byId} quality={quality} mode={mode} selectedId={selected}
+          dayNight={atmos.dayNight} season={currentSeason(atmos.season)} landmark={landmark}
           onSelect={(id) => { setSelected(id); if (id) setTool(null); }}
           labels={{ unlockFor: (c) => t("unlockFor", { cost: fmt(c) }) }}
           onTerritory={setTerritory}
@@ -182,16 +198,25 @@ export default function Game() {
           <span className="hidden items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-violet-200 sm:flex"><FlaskConical className="size-4" /> {fmt(state.wallet.researchPoints)}</span>
           <span className="hidden items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-sky-200 md:flex"><Users className="size-4" /> {fmt(city.population)}</span>
           <span className="hidden rounded-xl px-2.5 py-1.5 text-emerald-300 md:block">+{fmt(city.incomePerHour)}{t("perHour")}</span>
+          <span className={cx("flex items-center gap-1 rounded-xl px-2 py-1.5", city.happiness >= 70 ? "text-emerald-300" : city.happiness >= 40 ? "text-amber-300" : "text-rose-300")} title={`${t("happiness")}: ${city.happiness}% — ${t("happinessHint")}`} data-testid="happiness">
+            <Smile className="size-4" /> <span className="hidden sm:inline">{city.happiness}%</span>
+          </span>
           {floaters.map((f) => <span key={f.id} className="animate-float-up pointer-events-none absolute -bottom-6 left-4 text-base font-bold text-amber-300">{f.text}</span>)}
         </div>
         <div className="hud-panel pointer-events-auto flex gap-0.5 rounded-2xl p-1 sm:gap-1 sm:p-1.5">
           <HudBtn icon={<BookOpen />} label={t("questions")} active={questionsOpen} onClick={() => setQuestionsOpen(!questionsOpen)} dot={!!liveQ} />
           <HudBtn icon={<FlaskConical />} label={t("techTree")} onClick={() => setPanel("tech")} />
           <HudBtn icon={<Target />} label={t("missions")} onClick={() => setPanel("missions")} dot={state.missions.some((m) => !m.completed && m.progress > 0)} />
+          <HudBtn icon={<Landmark />} label={t("projectTitle")} onClick={() => setPanel("project")} />
           <HudBtn icon={<Trophy />} label={t("leaderboard")} onClick={() => setPanel("leaderboard")} className="hidden sm:flex" />
           <HudBtn icon={<MenuIcon />} label={t("menu")} onClick={() => setPanel("menu")} />
         </div>
       </header>
+      {state.event && (
+        <div className="pointer-events-none absolute inset-x-2 top-[4.25rem] z-[5] flex justify-center sm:top-[4.75rem]">
+          <EventBanner event={state.event} onGo={() => { setPanel(null); setQuestionsOpen(true); }} />
+        </div>
+      )}
 
       {/* ───── Question panel (collapsible) ───── */}
       {questionsOpen && (
@@ -219,7 +244,7 @@ export default function Game() {
       {/* ───── Selected building ───── */}
       {sel && selDef && mode.kind === "view" && (
         <div className="absolute bottom-24 left-2 z-10 w-[calc(100%-1rem)] sm:left-3 sm:w-auto">
-          <BuildingPanel b={sel} def={selDef} gold={state.wallet.gold} refundPercent={state.economy.demolishRefundPercent} busy={busy} onClose={() => setSelected(null)}
+          <BuildingPanel b={sel} def={selDef} gold={state.wallet.gold} extra={homes[sel.id] ? <ServicesList services={homes[sel.id]} /> : null} refundPercent={state.economy.demolishRefundPercent} busy={busy} onClose={() => setSelected(null)}
             onUpgrade={() => mutate(() => api(`/play/city/buildings/${sel.id}/upgrade`, { method: "POST" }))}
             onMove={() => { setMode({ kind: "move", buildingId: sel.id, rotation: sel.rotation }); setSelected(null); }}
             onRotate={() => mutate(() => api(`/play/city/buildings/${sel.id}`, { method: "PATCH", body: { x: sel.x, z: sel.z, rotation: (sel.rotation + 1) % 4 } }))}
@@ -328,12 +353,21 @@ export default function Game() {
         </div>
       </Modal>
       <Modal open={panel === "leaderboard"} onClose={() => setPanel(null)} title={t("leaderboard")}><StudentLeaderboard /></Modal>
+      <Modal open={panel === "project"} onClose={() => setPanel(null)} wide title={t("projectTitle")}>
+        <ProjectPanel url="/play/project" version={projectVersion} />
+      </Modal>
       <Modal open={panel === "menu"} onClose={() => setPanel(null)} title={t("menu")}>
         <div className="space-y-5">
           <div className="flex items-center gap-3"><AvatarImg avatar={state.profile.avatar} className="size-14" /><div><div className="font-semibold text-white">{state.profile.fullName}</div><div className="text-sm text-slate-400">{state.profile.className}</div></div></div>
           <div className="space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("language")}</div><LanguageSwitcher /></div>
           <div className="space-y-1.5"><div className="flex items-center gap-1.5 text-xs uppercase tracking-wide text-slate-400"><Settings className="size-3.5" /> {t("graphics")}</div>
             <Select value={quality} onChange={(e) => setQuality(e.target.value as "low" | "high")}><option value="high">{t("high")}</option><option value="low">{t("low")}</option></Select></div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("dayNight")}</div>
+              <Select value={atmos.dayNight} onChange={(e) => atmos.set({ dayNight: e.target.value as "auto" | "day" })} data-testid="daynight"><option value="auto">{t("dnAuto")}</option><option value="day">{t("dnDay")}</option></Select></div>
+            <div className="space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("season")}</div>
+              <Select value={atmos.season} onChange={(e) => atmos.set({ season: e.target.value as "auto" })} data-testid="season"><option value="auto">{t("seasonAuto")}</option><option value="summer">{t("seasonSummer")}</option><option value="autumn">{t("seasonAutumn")}</option><option value="winter">{t("seasonWinter")}</option></Select></div>
+          </div>
           <Button variant="secondary" className="w-full sm:hidden" onClick={() => setPanel("leaderboard")}><Trophy className="size-4" /> {t("leaderboard")}</Button>
           <ChangePasswordButton className="w-full" />
           <Button variant="danger" className="w-full" onClick={logout}><LogOut className="size-4" /> {t("logout")}</Button>
@@ -383,7 +417,9 @@ function Inventory({ city, byId, onPick }: { city: CityDTO; byId: Map<string, Bu
 /** Live lesson question when the teacher runs one; otherwise the tests given to the group, or practice. */
 function QuestionsPanel({ state, onState, onAnswered, testsVersion }: { state: GameState; onState: (f: (s: GameState) => GameState) => void; onAnswered: () => void; testsVersion: number }) {
   const { t, err } = useT();
-  const [tab, setTab] = useState<"tests" | "practice">("tests");
+  const [tab, setTab] = useState<"tests" | "practice" | "review">("tests");
+  const [reviewDue, setReviewDue] = useState(0);
+  useEffect(() => { api<{ due: number }>("/play/review").then((r) => setReviewDue(r.due)).catch(() => {}); }, [tab]);
   const [result, setResult] = useState<AnswerResult | null>(null);
   const [busy, setBusy] = useState(false);
   const lesson = state.lesson;
@@ -395,6 +431,7 @@ function QuestionsPanel({ state, onState, onAnswered, testsVersion }: { state: G
     try {
       const r = await api<AnswerResult>("/play/answer", { body: { questionId: q.id, lessonId, answer } });
       setResult(r);
+      announceAnswer(r);
       onState((s) => ({ ...s, wallet: { ...s.wallet, gold: r.newBalance } }));
       onAnswered();
     } catch (e) { toast(err(e), "error"); } finally { setBusy(false); }
@@ -408,16 +445,28 @@ function QuestionsPanel({ state, onState, onAnswered, testsVersion }: { state: G
   }
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 rounded-xl border border-white/10 bg-white/5 p-0.5" role="tablist">
-        {(["tests", "practice"] as const).map((k) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cx("rounded-lg px-3 py-1.5 text-sm font-medium", tab === k ? "bg-accent text-white" : "text-slate-400")} data-testid={`tab-${k}`}>{k === "tests" ? t("testsTab") : t("practiceTab")}</button>)}
+      <div className="grid grid-cols-3 rounded-xl border border-white/10 bg-white/5 p-0.5" role="tablist">
+        {(["tests", "practice", "review"] as const).map((k) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cx("relative rounded-lg px-2 py-1.5 text-sm font-medium", tab === k ? "bg-accent text-white" : "text-slate-400")} data-testid={`tab-${k}`}>
+            {k === "tests" ? t("testsTab") : k === "practice" ? t("practiceTab") : t("reviewTab")}
+            {k === "review" && reviewDue > 0 && <span className="ml-1 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">{reviewDue}</span>}
+          </button>
+        ))}
       </div>
-      {tab === "tests" ? <TestsTab version={testsVersion} onState={onState} onAnswered={onAnswered} onPractice={() => setTab("practice")} /> : <PracticeTab onState={onState} onAnswered={onAnswered} />}
+      {tab === "tests" ? <TestsTab version={testsVersion} onState={onState} onAnswered={onAnswered} onPractice={() => setTab("practice")} />
+        : tab === "practice" ? <PracticeTab onState={onState} onAnswered={onAnswered} />
+        : <PracticeTab review onState={onState} onAnswered={onAnswered} onDue={setReviewDue} />}
     </div>
   );
 }
 
-interface StudentTest { id: string; title: string; description: string; courseName: string | null; courseColor: string | null; total: number; answered: number; correct: number; done: boolean; dueAt: string | null }
-interface TestView { id: string; title: string; courseName: string | null; active: boolean; total: number; answered: number; correct: number; gold: number; index: number; question: PublicQuestion | null }
+/** Toasts for what an answer did besides gold: a solved city event. */
+function announceAnswer(r: AnswerResult) {
+  if (r.cityEvent?.justResolved) toast(translateNow("eventSolved", { g: r.cityEvent.reward }), "gold");
+}
+
+interface StudentTest { id: string; title: string; description: string; courseName: string | null; courseColor: string | null; total: number; answered: number; correct: number; done: boolean; dueAt: string | null; timeLimitMin: number | null; expired: boolean }
+interface TestView { id: string; title: string; courseName: string | null; active: boolean; total: number; answered: number; correct: number; gold: number; index: number; question: PublicQuestion | null; endsAt: string | null; timeUp: boolean }
 
 function TestsTab({ version, onState, onAnswered, onPractice }: { version: number; onState: (f: (s: GameState) => GameState) => void; onAnswered: () => void; onPractice: () => void }) {
   const { t } = useT();
@@ -436,17 +485,18 @@ function TestsTab({ version, onState, onAnswered, onPractice }: { version: numbe
   return (
     <div className="space-y-2" data-testid="student-tests">
       {list.map((x) => (
-        <button key={x.id} onClick={() => !x.done && setOpen(x.id)} className={cx("w-full rounded-xl p-3 text-left ring-1 transition", x.done ? "bg-emerald-500/8 ring-emerald-400/25" : "bg-white/5 ring-white/10 hover:bg-white/10")} data-testid="student-test">
+        <button key={x.id} onClick={() => !x.done && setOpen(x.id)} className={cx("w-full rounded-xl p-3 text-left ring-1 transition", x.done ? "bg-emerald-500/8 ring-emerald-400/25" : x.expired ? "bg-white/5 opacity-70 ring-white/10" : "bg-white/5 ring-white/10 hover:bg-white/10")} data-testid="student-test">
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
               <div className="font-medium text-white">{x.title}</div>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
                 {x.courseName && <span className="inline-flex items-center gap-1"><span className="size-2 rounded-full" style={{ background: x.courseColor ?? "#64748b" }} />{x.courseName}</span>}
                 <span>{x.answered}/{x.total}</span>
-                {x.dueAt && <span>• {t("dueBy", { d: new Date(x.dueAt).toLocaleDateString() })}</span>}
+                {x.dueAt && <span>• {t("dueBy", { d: new Date(x.dueAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) })}</span>}
+                {x.timeLimitMin && <span>• ⏱ {t("minutesN", { n: x.timeLimitMin })}</span>}
               </div>
             </div>
-            {x.done ? <Badge tone="green">✓ {x.correct}/{x.total}</Badge> : <Badge tone="blue">{x.answered ? t("continueTest") : t("startTest")}</Badge>}
+            {x.done ? <Badge tone="green">✓ {x.correct}/{x.total}</Badge> : x.expired ? <Badge tone="rose">{t("expiredTest")}</Badge> : <Badge tone="blue">{x.answered ? t("continueTest") : t("startTest")}</Badge>}
           </div>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/8"><div className={cx("h-full rounded-full", x.done ? "bg-emerald-400" : "bg-accent")} style={{ width: `${x.total ? (x.answered / x.total) * 100 : 0}%` }} /></div>
         </button>
@@ -472,6 +522,7 @@ function TestRunner({ id, onState, onAnswered, onBack }: { id: string; onState: 
     try {
       const r = await api<AnswerResult>("/play/answer", { body: { questionId: view.question.id, assignmentId: id, answer } });
       setResult(r);
+      announceAnswer(r);
       onState((s) => ({ ...s, wallet: { ...s.wallet, gold: r.newBalance } }));
       onAnswered();
     } catch (e) { toast(err(e), "error"); if ((e as ApiError).code === "TEST_CLOSED") onBack(); } finally { setBusy(false); }
@@ -481,7 +532,8 @@ function TestRunner({ id, onState, onAnswered, onBack }: { id: string; onState: 
     <div className="space-y-3" data-testid="test-runner">
       <div className="flex items-center gap-2">
         <button onClick={onBack} className="rounded-lg px-2 py-1 text-sm text-slate-300 hover:bg-white/8">← {t("backToTests")}</button>
-        <span className="ml-auto text-xs tabular-nums text-slate-400">{view.question ? t("questionOf", { i: view.index, n: view.total }) : `${view.total}/${view.total}`}</span>
+        {view.endsAt && view.question && <Countdown until={view.endsAt} onEnd={load} />}
+        <span className="ml-auto text-xs tabular-nums text-slate-400">{view.question ? t("questionOf", { i: view.index, n: view.total }) : `${view.answered}/${view.total}`}</span>
       </div>
       <div className="text-sm font-semibold text-white">{view.title}</div>
       <div className="h-1.5 overflow-hidden rounded-full bg-white/8"><div className="h-full rounded-full bg-accent transition-all" style={{ width: `${view.total ? (shown / view.total) * 100 : 0}%` }} /></div>
@@ -489,8 +541,8 @@ function TestRunner({ id, onState, onAnswered, onBack }: { id: string; onState: 
         ? <QuestionCard key={view.question.id} q={view.question} busy={busy} result={result} onSubmit={submit} onNext={load} nextLabel={view.answered + 1 >= view.total ? t("testFinished") : undefined} />
         : (
           <div className="space-y-3 py-6 text-center">
-            <div className="text-4xl">🎉</div>
-            <div className="text-lg font-semibold text-white">{t("testFinished")}</div>
+            <div className="text-4xl">{view.timeUp ? "⏰" : "🎉"}</div>
+            <div className="text-lg font-semibold text-white">{view.timeUp ? t("timeUp") : t("testFinished")}</div>
             <div className="text-slate-300">{t("yourScore", { c: view.correct, n: view.total })}</div>
             <div className="text-amber-300">+{fmt(view.gold)} 🪙</div>
             <Button variant="secondary" onClick={onBack}>{t("backToTests")}</Button>
@@ -500,25 +552,51 @@ function TestRunner({ id, onState, onAnswered, onBack }: { id: string; onState: 
   );
 }
 
-function PracticeTab({ onState, onAnswered }: { onState: (f: (s: GameState) => GameState) => void; onAnswered: () => void }) {
+/** Practice questions — or, with `review`, questions the student got wrong earlier (spaced repetition). */
+/** mm:ss countdown for timed tests; calls onEnd when it reaches zero. */
+function Countdown({ until, onEnd }: { until: string; onEnd: () => void }) {
+  const { t } = useT();
+  const [now, setNow] = useState(Date.now());
+  const endRef = useRef(onEnd); endRef.current = onEnd;
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
+  const left = Math.max(0, Math.floor((new Date(until).getTime() - now) / 1000));
+  useEffect(() => { if (left === 0) endRef.current(); }, [left]);
+  return <span className={cx("rounded-full px-2 py-0.5 text-xs tabular-nums", left < 60 ? "bg-rose-500/20 text-rose-200" : "bg-white/8 text-slate-200")}>⏱ {t("timeLeftTest", { t: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` })}</span>;
+}
+
+function PracticeTab({ onState, onAnswered, review, onDue }: { onState: (f: (s: GameState) => GameState) => void; onAnswered: () => void; review?: boolean; onDue?: (n: number) => void }) {
   const { t, err } = useT();
   const [practice, setPractice] = useState<PublicQuestion | null | undefined>(undefined);
   const [result, setResult] = useState<AnswerResult | null>(null);
   const [busy, setBusy] = useState(false);
-  const loadPractice = useCallback(async () => { setResult(null); try { setPractice((await api<{ question: PublicQuestion | null }>("/play/practice")).question); } catch { setPractice(null); } }, []);
+  const dueRef = useRef(onDue); dueRef.current = onDue;
+  const loadPractice = useCallback(async () => {
+    setResult(null);
+    try {
+      const r = await api<{ question: PublicQuestion | null; due?: number }>(review ? "/play/review" : "/play/practice");
+      setPractice(r.question);
+      if (review) dueRef.current?.(r.due ?? 0);
+    } catch { setPractice(null); }
+  }, [review]);
   useEffect(() => { loadPractice(); }, [loadPractice]);
   const submit = async (q: PublicQuestion, answer: unknown) => {
     setBusy(true);
     try {
-      const r = await api<AnswerResult>("/play/answer", { body: { questionId: q.id, answer } });
+      const r = await api<AnswerResult>("/play/answer", { body: { questionId: q.id, answer, ...(review ? { review: true } : {}) } });
       setResult(r);
+      announceAnswer(r);
       onState((s) => ({ ...s, wallet: { ...s.wallet, gold: r.newBalance } }));
       onAnswered();
     } catch (e) { toast(err(e), "error"); } finally { setBusy(false); }
   };
   if (practice === undefined) return <PageLoader />;
-  if (practice === null) return <p className="py-6 text-center text-sm text-slate-300">{t("noMoreQuestions")}</p>;
-  return <QuestionCard key={practice.id} q={practice} busy={busy} result={result} onSubmit={(a) => submit(practice, a)} onNext={loadPractice} />;
+  if (practice === null) return <p className="py-6 text-center text-sm text-slate-300">{review ? t("reviewEmpty") : t("noMoreQuestions")}</p>;
+  return (
+    <div className="space-y-2">
+      {review && <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{t("reviewHint")}</p>}
+      <QuestionCard key={practice.id} q={practice} busy={busy} result={result} onSubmit={(a) => submit(practice, a)} onNext={loadPractice} />
+    </div>
+  );
 }
 
 function TechPanel({ categories, onChange }: { categories: Record<string, Localized>; onChange: () => void }) {

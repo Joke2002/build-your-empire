@@ -914,6 +914,53 @@ function bus() {
   return M;
 }
 
+// ───────────────────────── Group project: Ala-Too square (stages 0–5) ─────────────────────────
+function alaToo(stage) {
+  const M = new Model(); const P = palette(M);
+  const S = 11; // square size (world units)
+  const stone = M.mat("stoneA", "#d9cfbf", { roughness: 0.9 }), granite = M.mat("granite", "#a39686", { roughness: 0.7 });
+  if (stage === 0) {
+    M.box(M.mat("dirt", "#9c7b55", { roughness: 1 }), S, 0.06, S, 0, 0, 0);
+    const fence = M.mat("fenceA", "#f4a261");
+    for (const s of [-1, 1]) { M.box(fence, S, 0.5, 0.05, 0, 0.06, s * S / 2); M.box(fence, 0.05, 0.5, S, s * S / 2, 0.06, 0); }
+    const yellow = M.mat("crane", "#f4c430", { roughness: 0.5, metalness: 0.4 });
+    M.box(yellow, 0.3, 5.0, 0.3, -3.5, 0.06, -3.5); M.box(yellow, 5.0, 0.25, 0.25, -1.4, 5.0, -3.5); M.box(P.dark, 0.6, 0.4, 0.6, -4.5, 5.0, -3.5);
+    M.cyl(P.dark, 0.01, 0.01, 2.0, 0.6, 3.0, -3.5, 4); M.box(P.concrete, 0.6, 0.3, 0.6, 0.6, 2.7, -3.5);
+    for (let i = 0; i < 6; i++) M.box(M.mat("bricksA", "#b5654a"), 0.6, 0.3, 0.4, 2 + (i % 3) * 0.65, 0.06 + Math.floor(i / 3) * 0.3, 2.5);
+    return M;
+  }
+  M.box(stone, S, 0.12, S, 0, 0, 0);
+  for (let i = -2; i <= 2; i++) { M.box(granite, S, 0.125, 0.08, 0, 0.001, i * 2.2); M.box(granite, 0.08, 0.125, S, i * 2.2, 0.001, 0); }
+  for (let i = 0; i < 3; i++) M.box(stone, 4 - i * 0.6, 0.12, 4 - i * 0.6, 0, 0.12 + i * 0.12, 0);
+  if (stage >= 2) for (const s of [-1, 1]) {
+    M.cyl(granite, 1.1, 1.15, 0.35, s * 3.5, 0.12, 2.6, 28); M.cyl(P.water, 1.0, 1.0, 0.36, s * 3.5, 0.12, 2.6, 28);
+    M.cyl(granite, 0.12, 0.18, 0.9, s * 3.5, 0.46, 2.6, 12); M.add(M.mat("spray", "#cfe8ff", { opacity: 0.6, roughness: 0.05 }), new THREE.ConeGeometry(0.35, 0.8, 12), s * 3.5, 1.6, 2.6, 0, Math.PI);
+  }
+  if (stage >= 3) {
+    M.cyl(P.metal, 0.06, 0.08, 6.5, 3.8, 0.12, -3.8, 10);
+    const red = M.mat("flagRed", "#e8112d", { roughness: 0.7 }), sun = M.mat("flagSun", "#ffef00", { roughness: 0.6 });
+    M.box(red, 0.03, 1.1, 1.8, 3.8, 5.4, -3.8 + 0.95); M.cyl(sun, 0.3, 0.3, 0.04, 3.82, 5.95, -3.8 + 0.95, 20, 0, Math.PI / 2);
+  }
+  if (stage >= 4) {
+    for (const [x, z] of [[-4.6, -4.6], [-4.6, 0], [-4.6, 4.6], [4.6, 4.6], [0, 4.6], [-1.8, -4.6]]) tree(M, P, x, z, 1.1, (x + z) % 2 ? 1 : 0);
+    for (const [x, z] of [[-2.2, 2.2], [2.2, 2.2], [-2.2, -2.2], [2.2, -2.2]]) lamp(M, P, x, z);
+    bench(M, P, -3.5, 0.5, Math.PI / 2); bench(M, P, 3.5, 0.5, -Math.PI / 2);
+  }
+  if (stage >= 5) {
+    const bronze = M.mat("bronze", "#8c6239", { roughness: 0.35, metalness: 0.8 });
+    M.box(granite, 1.6, 2.2, 1.6, 0, 0.48, 0); M.box(stone, 1.9, 0.25, 1.9, 0, 2.68, 0);
+    // horse and rider (stylised bronze statue)
+    const y = 2.93;
+    M.box(bronze, 0.45, 0.45, 1.2, 0, y + 0.55, 0);
+    for (const [a, b] of [[-0.15, 0.4], [0.15, 0.4], [-0.15, -0.4], [0.15, -0.4]]) M.box(bronze, 0.1, 0.6, 0.1, a, y, b);
+    M.add(bronze, new THREE.BoxGeometry(0.22, 0.55, 0.22), 0, y + 1.0, 0.62, 0, -0.6); M.box(bronze, 0.2, 0.2, 0.42, 0, y + 1.2, 0.85);
+    M.box(bronze, 0.32, 0.6, 0.25, 0, y + 0.95, -0.1); M.sphere(bronze, 0.14, 0, y + 1.42, -0.1, 12);
+    M.add(bronze, new THREE.BoxGeometry(0.06, 0.06, 0.9), 0.22, y + 1.35, 0.15, 0, -0.9);
+    M.box(M.mat("plaque", "#c9a227", { metalness: 0.7, roughness: 0.3 }), 0.8, 0.3, 0.03, 0, 1.3, 0.81);
+  }
+  return M;
+}
+
 // ───────────────────────── Detailed vehicles (front = +z) ─────────────────────────
 /** Extrudes a side profile (z, y points) across the car width with rounded (bevelled) edges. */
 function profile(M, mat, pts, width, x = 0, bevel = 0.03) {
@@ -1046,6 +1093,7 @@ for (const b of buildings) {
   total += await exportGLB(M, b.id, path.join(OUT, "buildings", `${b.id}.glb`));
 }
 for (const id of ["explorer", "scientist", "engineer", "architect", "programmer", "inventor"]) total += await exportGLB(avatar(id), id, path.join(OUT, "avatars", `${id}.glb`));
+for (let st = 0; st <= 5; st++) total += await exportGLB(alaToo(st), `ala_too_${st}`, path.join(OUT, "project", `ala_too_${st}.glb`));
 for (const [n, make] of VEHICLES) total += await exportGLB(make(), n, path.join(OUT, "vehicles", `${n}.glb`));
 // Old simple cars are no longer used by the client.
 for (const old of ["car_red", "car_blue", "car_white", "car_green"]) fs.rmSync(path.join(OUT, "vehicles", `${old}.glb`), { force: true });

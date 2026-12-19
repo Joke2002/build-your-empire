@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { z } from "zod";
-import { EV, GRID_SIZE, type Localized } from "@empire/shared";
+import { EV, GRID_SIZE, REVIEW_GOLD_SHARE, type Localized } from "@empire/shared";
 import { studentOnly } from "../auth/auth.js";
 import { prisma } from "../db.js";
 import { ah, parse } from "../lib/http.js";
@@ -14,6 +14,8 @@ import { leaderboard } from "../services/leaderboard.js";
 import { nextPracticeQuestion, studentLessonView, studentTestView, studentTests, submitAnswer } from "../services/lessons.js";
 import { emitStudentProgress } from "../services/notify.js";
 import { dayKey } from "../services/progression.js";
+import { activeEvent, dueReviews, eventDTO, projectView } from "../services/life.js";
+import { toPublicQuestion } from "../services/questions.js";
 import { researchTech, techTreeForStudent } from "../services/tech.js";
 
 export const playRouter = Router();
@@ -34,8 +36,9 @@ async function stateFor(studentId: string) {
     prisma.studentAchievement.findMany({ where: { studentId }, include: { achievement: true }, orderBy: { unlockedAt: "asc" } }),
     prisma.studentTechnology.findMany({ where: { studentId }, select: { techId: true } }),
   ]);
-  const lesson = await studentLessonView(studentId);
+  const [lesson, event] = await Promise.all([studentLessonView(studentId), activeEvent(prisma, studentId)]);
   return {
+    event: eventDTO(event),
     profile: { id: profile.id, fullName: profile.fullName, avatar: profile.avatar, currentStreak: profile.currentStreak, bestStreak: profile.bestStreak, classId: profile.membership?.class.id, className: profile.membership?.class.name },
     wallet: { gold: wallet.gold, researchPoints: wallet.researchPoints, totalEarned: wallet.totalEarned },
     city,
@@ -116,6 +119,23 @@ playRouter.get("/practice", ah(async (req, res) => {
   res.json({ question: await nextPracticeQuestion(req.auth!.pid, q.courseId) });
 }));
 
+// ───────────── Mistake review ─────────────
+playRouter.get("/review", ah(async (req, res) => {
+  const studentId = req.auth!.pid;
+  const { classId, teacherId, economy } = await economyForStudent(studentId);
+  const openTests = (await prisma.quizAssignment.findMany({ where: { classId, active: true }, select: { quizId: true } })).map((x) => x.quizId);
+  const due = await dueReviews(studentId, teacherId, openTests);
+  const next = due[0] ? await prisma.question.findUnique({ where: { id: due[0].questionId }, include: { options: true, course: { select: { name: true } } } }) : null;
+  const q = next ? toPublicQuestion(next, economy, studentId + "review" + due[0].attempt) : null;
+  res.json({ due: due.length, question: q ? { ...q, reward: Math.round(q.reward * REVIEW_GOLD_SHARE) } : null });
+}));
+
+// ───────────── Group project ─────────────
+playRouter.get("/project", ah(async (req, res) => {
+  const { classId } = await economyForStudent(req.auth!.pid);
+  res.json(await projectView(classId, req.auth!.pid));
+}));
+
 // ───────────── Tests given by the teacher ─────────────
 playRouter.get("/tests", ah(async (req, res) => res.json(await studentTests(req.auth!.pid))));
 playRouter.get("/tests/:id", ah(async (req, res) => res.json(await studentTestView(req.auth!.pid, req.params.id))));
@@ -125,7 +145,7 @@ playRouter.get("/lesson", ah(async (req, res) => {
 }));
 
 playRouter.post("/answer", ah(async (req, res) => {
-  const b = parse(z.object({ questionId: z.string().max(60), lessonId: z.string().max(60).optional(), assignmentId: z.string().max(60).optional(), answer: z.unknown() }), req.body);
+  const b = parse(z.object({ questionId: z.string().max(60), lessonId: z.string().max(60).optional(), assignmentId: z.string().max(60).optional(), review: z.boolean().optional(), answer: z.unknown() }), req.body);
   const { classId: _c, lessonId: _l, ...result } = await submitAnswer(req.auth!.pid, b);
   res.json(result);
 }));

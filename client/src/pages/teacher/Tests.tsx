@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AlertTriangle, BarChart3, Check, ClipboardCopy, ClipboardList, Lock, Pencil, Plus, Presentation, Send, Sparkles, Trash2, Unlock, Users, X } from "lucide-react";
+import { AlertTriangle, BarChart3, Check, ClipboardCopy, ClipboardList, FileSpreadsheet, Lock, Pencil, Plus, Presentation, Send, Sparkles, Trash2, Unlock, Users, X } from "lucide-react";
 import { DIFFICULTIES, aiPromptTemplate, parseQuestionsText, type Difficulty, type ImportedQuestion } from "@empire/shared";
 import { Badge, Button, Card, ConfirmDialog, Empty, Field, Input, Modal, PageLoader, Select, Textarea, cx, toast } from "../../components/ui";
 import { useLang, useT } from "../../i18n";
@@ -10,7 +10,7 @@ import { Bar, PageHeader, useApi } from "./shared";
 
 interface Assignment { id: string; active: boolean; assignedAt: string; dueAt: string | null; class: { id: string; name: string }; students: number; started: number; finished: number }
 interface TestRow {
-  id: string; title: string; description: string; createdAt: string; questionCount: number;
+  id: string; title: string; description: string; createdAt: string; questionCount: number; timeLimitMin: number | null; shuffle: boolean;
   course: { id: string; name: string; color: string } | null;
   assignments: Assignment[];
   questions: { question: { id: string; prompt: string; difficulty: Difficulty; type: string; archived: boolean } }[];
@@ -62,6 +62,8 @@ export function Tests() {
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
                     {q.course ? <span className="inline-flex items-center gap-1.5"><CourseDot color={q.course.color} /> {q.course.name}</span> : <span>{t("noCourse")}</span>}
                     <span>•</span><span>{t("questionsN", { n: q.questionCount })}</span>
+                    {q.timeLimitMin && <><span>•</span><span>⏱ {t("minutesN", { n: q.timeLimitMin })}</span></>}
+                    {q.shuffle && <><span>•</span><span>🔀</span></>}
                   </div>
                   {q.description && <div className="mt-1 line-clamp-2 text-sm text-slate-400">{q.description}</div>}
                 </div>
@@ -78,6 +80,7 @@ export function Tests() {
                     <span className="min-w-0 flex-1 truncate text-slate-100">{a.class.name}</span>
                     <Badge tone={a.active ? "green" : "slate"}>{a.active ? t("testOpen") : t("testClosed")}</Badge>
                     <span className="text-xs tabular-nums text-slate-400">{t("finishedOf", { a: a.finished, b: a.students })}</span>
+                    {a.dueAt && <span className={cx("text-xs", new Date(a.dueAt) < new Date() ? "text-rose-300" : "text-slate-400")}>⏰ {new Date(a.dueAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</span>}
                     <Button size="sm" variant="ghost" onClick={() => setResults(a.id)} aria-label={t("results")} title={t("results")}><BarChart3 className="size-4" /></Button>
                     <Button size="sm" variant="ghost" onClick={() => act(() => api(`/teacher/assignments/${a.id}`, { method: "PATCH", body: { active: !a.active } }))} aria-label={a.active ? t("closeTest") : t("openTest")} title={a.active ? t("closeTest") : t("openTest")}>{a.active ? <Lock className="size-4" /> : <Unlock className="size-4" />}</Button>
                   </div>
@@ -106,13 +109,15 @@ function AssignModal({ test, classes, courses, onClose, onSaved }: { test: TestR
   const given = test.assignments.map((a) => a.class.id);
   const preferred = courses.find((c) => c.id === test.course?.id)?.classes.map((c) => c.id);
   const [ids, setIds] = useState<string[]>([]);
+  const [due, setDue] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <Modal open onClose={onClose} wide title={`${t("giveToGroups")} — ${test.title}`} footer={<><Button variant="secondary" onClick={onClose}>{t("cancel")}</Button><Button loading={busy} disabled={!ids.length} data-testid="confirm-give"
-      onClick={async () => { setBusy(true); try { await api(`/teacher/quizzes/${test.id}/assign`, { body: { classIds: ids } }); toast(t("saved"), "success"); onSaved(); } catch (e) { toast(err(e), "error"); } finally { setBusy(false); } }}><Send className="size-4" /> {t("giveToGroups")}</Button></>}>
+      onClick={async () => { setBusy(true); try { await api(`/teacher/quizzes/${test.id}/assign`, { body: { classIds: ids, dueAt: due ? new Date(due).toISOString() : null } }); toast(t("saved"), "success"); onSaved(); } catch (e) { toast(err(e), "error"); } finally { setBusy(false); } }}><Send className="size-4" /> {t("giveToGroups")}</Button></>}>
       <div className="space-y-3">
         {given.length > 0 && <div className="flex flex-wrap gap-1.5 text-xs text-slate-400">{test.assignments.map((a) => <Badge key={a.id} tone={a.active ? "green" : "slate"}><Check className="size-3" /> {a.class.name}</Badge>)}</div>}
         <GroupPicker classes={classes} value={ids} onChange={setIds} preferred={preferred} />
+        <Field label={t("dueAtLabel")}><Input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} className="max-w-64" /></Field>
       </div>
     </Modal>
   );
@@ -121,7 +126,7 @@ function AssignModal({ test, classes, courses, onClose, onSaved }: { test: TestR
 interface Results {
   assignment: { id: string; active: boolean; class: { id: string; name: string }; quiz: { id: string; title: string } };
   total: number;
-  students: { studentId: string; fullName: string; answered: number; correct: number; score: number; gold: number; finishedAt: string | null }[];
+  students: { studentId: string; fullName: string; answered: number; correct: number; score: number; gold: number; finishedAt: string | null; answers: Record<string, boolean> }[];
   questions: { id: string; prompt: string; answered: number; correct: number }[];
 }
 
@@ -134,6 +139,7 @@ function ResultsModal({ assignmentId, onClose, onChanged }: { assignmentId: stri
     <Modal open onClose={onClose} wide="xl" title={data ? `${data.assignment.quiz.title} — ${data.assignment.class.name}` : t("results")}
       footer={data && <>
         <Button variant="ghost" className="mr-auto text-rose-300" onClick={() => setRemove(true)}><X className="size-4" /> {t("removeFromGroup")}</Button>
+        <Button variant="secondary" onClick={() => exportResults(data, t).catch((e) => toast(err(e), "error"))} data-testid="export-excel"><FileSpreadsheet className="size-4" /> {t("exportExcel")}</Button>
         <Button variant="secondary" onClick={() => act(() => api(`/teacher/assignments/${assignmentId}`, { method: "PATCH", body: { active: !data.assignment.active } }))}>{data.assignment.active ? <><Lock className="size-4" /> {t("closeTest")}</> : <><Unlock className="size-4" /> {t("openTest")}</>}</Button>
       </>}>
       {!data ? <PageLoader /> : (
@@ -163,6 +169,30 @@ function ResultsModal({ assignmentId, onClose, onChanged }: { assignmentId: stri
   );
 }
 
+/** Results as a real .xlsx file: one row per student, ✓/✗ per question, score and gold. */
+async function exportResults(data: Results, t: (k: string, v?: Record<string, string | number>) => string) {
+  const { default: writeXlsxFile } = await import("write-excel-file/browser");
+  const head = [t("student"), t("answeredCol"), t("correctAnswers"), `${t("score")} %`, t("gold"), t("finishedAtCol"), ...data.questions.map((_, i) => `${i + 1}`)];
+  const rows = [
+    head.map((value) => ({ value, fontWeight: "bold" as const })),
+    ...data.students.map((s) => [
+      { value: s.fullName }, { value: s.answered }, { value: s.correct }, { value: s.score }, { value: s.gold },
+      { value: s.finishedAt ? new Date(s.finishedAt).toLocaleString() : "" },
+      ...data.questions.map((q) => ({ value: q.id in s.answers ? (s.answers[q.id] ? "✓" : "✗") : "" })),
+    ]),
+    [],
+    ...data.questions.map((q, i) => [{ value: `${i + 1}` }, { value: q.prompt }, { value: q.answered ? `${Math.round((q.correct / q.answered) * 100)}%` : "" }]),
+  ];
+  const safe = `${data.assignment.quiz.title} - ${data.assignment.class.name}`.replace(/[^\p{L}\p{N} _.-]/gu, "").slice(0, 80) || "results";
+  const write = writeXlsxFile as unknown as (rows: unknown[], o: unknown) => { toBlob: () => Promise<Blob> };
+  const blob = await write(rows, { sheet: "Results", columns: [{ width: 28 }, { width: 11 }, { width: 11 }, { width: 9 }, { width: 9 }, { width: 18 }, ...data.questions.map(() => ({ width: 5 }))] }).toBlob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = `${safe}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
 // ─────────────────────────── Create / edit a test ───────────────────────────
 
 interface Draft extends ImportedQuestion { key: number }
@@ -190,6 +220,9 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
   const [description, setDescription] = useState(test?.description ?? "");
   const [classIds, setClassIds] = useState<string[]>([]);
   const [difficulty, setDifficulty] = useState<Difficulty>("BEGINNER");
+  const [timeLimit, setTimeLimit] = useState(test?.timeLimitMin ? String(test.timeLimitMin) : "");
+  const [shuffle, setShuffle] = useState(test?.shuffle ?? false);
+  const [due, setDue] = useState("");
   const [tab, setTab] = useState<"paste" | "bank">("paste");
   const [text, setText] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -222,6 +255,7 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
     try {
       const body = {
         title: title.trim(), description: description.trim(), courseId: courseId || null, classIds,
+        timeLimitMin: timeLimit ? Math.max(1, Math.min(300, Number(timeLimit))) : null, shuffle, dueAt: due ? new Date(due).toISOString() : null,
         questionIds: kept.map((k) => k.id),
         newQuestions: drafts.map((d) => ({ type: d.type, difficulty, prompt: d.prompt.trim(), codeSnippet: d.codeSnippet, explanation: d.explanation, options: d.options, answerKey: d.answerKey })),
       };
@@ -261,6 +295,7 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
             <Field label={t("difficultyForAll")}><Select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>{DIFFICULTIES.map((d) => <option key={d} value={d}>{t(`d.${d}`)}</option>)}</Select></Field>
           </div>
           <Field label={t("testDescription")}><Textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} className="min-h-14" /></Field>
+          <TestOptions {...{ timeLimit, setTimeLimit, shuffle, setShuffle, due, setDue }} />
           <Field label={t("chooseGroups")}><GroupPicker classes={classes} value={classIds} onChange={setClassIds} preferred={course?.classes.map((c) => c.id)} /></Field>
         </div>
       ) : (
@@ -325,10 +360,22 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
               })}
             </div>
           )}
+          {test && <TestOptions {...{ timeLimit, setTimeLimit, shuffle, setShuffle, due, setDue }} />}
           {test && <Field label={t("chooseGroups")}><GroupPicker classes={classes} value={classIds} onChange={setClassIds} preferred={course?.classes.map((c) => c.id)} /></Field>}
         </div>
       )}
     </Modal>
+  );
+}
+
+function TestOptions({ timeLimit, setTimeLimit, shuffle, setShuffle, due, setDue }: { timeLimit: string; setTimeLimit: (v: string) => void; shuffle: boolean; setShuffle: (v: boolean) => void; due: string; setDue: (v: string) => void }) {
+  const { t } = useT();
+  return (
+    <div className="grid gap-3 sm:grid-cols-[240px_1fr]">
+      <Field label={t("testTimeLimit")}><Input type="number" min={1} max={300} value={timeLimit} onChange={(e) => setTimeLimit(e.target.value)} placeholder="—" data-testid="test-time-limit" /></Field>
+      <Field label={t("dueAtLabel")}><Input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} /></Field>
+      <label className="flex items-center gap-2 text-sm text-slate-200 sm:col-span-2"><input type="checkbox" checked={shuffle} onChange={(e) => setShuffle(e.target.checked)} className="size-4 accent-accent" /> {t("shuffleQ")}</label>
+    </div>
   );
 }
 

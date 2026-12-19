@@ -1,12 +1,13 @@
 import {
   CHUNK_SIZE, GRID_SIZE, ROAD_IDS, STARTER_CHUNK, buildingRect, demolishRefund, levelMultiplier,
-  territoryCost, upgradeCost, validatePlacement, type CityDTO, type EconomyConfig, type FootprintRect,
+  EVENT_PENALTY, territoryCost, upgradeCost, validatePlacement, type CityDTO, type EconomyConfig, type FootprintRect,
 } from "@empire/shared";
 import { isUniqueViolation, prisma, studentTransaction, type Tx } from "../db.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/http.js";
 import { getDefinitions } from "./definitions.js";
 import { applyGold, applyResearch, economyForStudent, lockWallet, type LockedWallet } from "./economy.js";
 import { computeStats, refreshProgress, type ProgressEvents } from "./progression.js";
+import { activeEvent, maybeStartEvent } from "./life.js";
 
 // ─────────────────────────── Creation ───────────────────────────
 
@@ -60,6 +61,7 @@ export async function loadCityWithStats(studentId: string, tx: Tx | typeof prism
     population: stats.population,
     incomePerHour: stats.incomePerHour,
     researchPerHour: stats.researchPerHour,
+    happiness: stats.happiness,
   };
   return { city: dto, stats };
 }
@@ -78,7 +80,10 @@ export async function collectPassiveIncome(tx: Tx, studentId: string, wallet: Lo
   if (hours < 1 / 60) return { gold: 0, research: 0 };
   const stats = await computeStats(tx, studentId);
   const techBonus = await tx.studentTechnology.findFirst({ where: { studentId, techId: "mathematics_2" } });
-  const gold = Math.floor(stats.incomePerHour * hours * economy.passiveIncomeMultiplier);
+  // An unsolved city problem (power outage …) lowers income until the student answers questions.
+  const ev = await activeEvent(tx, studentId);
+  const penalty = ev?.penalty ? EVENT_PENALTY : 1;
+  const gold = Math.floor(stats.incomePerHour * hours * economy.passiveIncomeMultiplier * penalty);
   const research = Math.floor(stats.researchPerHour * hours * (techBonus ? 1.1 : 1));
   if (gold < 1 && research < 1) return { gold: 0, research: 0 };
   // Guarded update makes concurrent collections idempotent.
@@ -239,7 +244,11 @@ export async function unlockTerritory(studentId: string, territoryId: string) {
 
 /** Touch: collects passive income and refreshes progression. */
 export async function syncStudent(studentId: string) {
-  return mutate(studentId, async () => null);
+  return mutate(studentId, async (tx) => {
+    const [stats, city] = await Promise.all([computeStats(tx, studentId), tx.city.findUnique({ where: { studentId }, select: { level: true } })]);
+    const started = await maybeStartEvent(tx, studentId, stats, city?.level ?? 1);
+    return started ? { startedEvent: started.id } : null;
+  });
 }
 
 /**

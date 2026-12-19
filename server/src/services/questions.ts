@@ -4,7 +4,7 @@ import type { Question, QuestionOption } from "../generated/prisma/client.js";
 
 export type QuestionWithOptions = Question & { options: QuestionOption[]; course?: { name: string } | null };
 
-function seededShuffle<T>(arr: T[], seed: string): T[] {
+export function seededShuffle<T>(arr: T[], seed: string): T[] {
   const out = [...arr];
   let h = createHash("sha256").update(seed).digest();
   for (let i = out.length - 1; i > 0; i--) {

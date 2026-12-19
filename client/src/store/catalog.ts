@@ -28,3 +28,23 @@ export const useQuality = create<{ quality: "low" | "high"; setQuality: (q: "low
     set({ quality });
   },
 }));
+
+export type DayNight = "auto" | "day";
+export type SeasonPref = "auto" | "summer" | "autumn" | "winter";
+export type Season = Exclude<SeasonPref, "auto">;
+/** Day/night and season preference (device setting). */
+export const useAtmosPrefs = create<{ dayNight: DayNight; season: SeasonPref; set: (p: Partial<{ dayNight: DayNight; season: SeasonPref }>) => void }>((set) => ({
+  dayNight: (localStorage.getItem("bye.dayNight") as DayNight) ?? "auto",
+  season: (localStorage.getItem("bye.season") as SeasonPref) ?? "auto",
+  set: (p) => {
+    if (p.dayNight) localStorage.setItem("bye.dayNight", p.dayNight);
+    if (p.season) localStorage.setItem("bye.season", p.season);
+    set(p);
+  },
+}));
+/** Real season from the calendar (Kyrgyzstan: Dec–Feb winter, Sep–Nov autumn). */
+export function currentSeason(pref: SeasonPref, d = new Date()): Season {
+  if (pref !== "auto") return pref;
+  const m = d.getMonth();
+  return m === 11 || m <= 1 ? "winter" : m >= 8 && m <= 10 ? "autumn" : "summer";
+}

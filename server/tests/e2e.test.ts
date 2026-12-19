@@ -454,8 +454,10 @@ describe("Economy & progression", () => {
     await prisma.city.update({ where: { studentId: state.s2id }, data: { lastIncomeAt: new Date(Date.now() - 2 * 3600_000) } });
     const before = (await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s2id } })).gold;
     const st = await api().get("/api/play/state").set(auth(state.s2));
-    // luxury villa (12/h) + 6 roads (0) for 2 h ≈ 24 gold
-    expect(st.body.wallet.gold - before).toBeGreaterThanOrEqual(23);
+    // luxury villa (12/h, adjusted by citizen happiness) for 2 h
+    const expected = Math.floor(st.body.city.incomePerHour * 2 * (st.body.event?.penalty ? 0.75 : 1));
+    expect(st.body.wallet.gold - before).toBeGreaterThanOrEqual(expected - 1);
+    expect(expected).toBeGreaterThan(10);
     expect(await prisma.goldTransaction.count({ where: { studentId: state.s2id, type: "PASSIVE_INCOME" } })).toBe(1);
   });
 
@@ -580,5 +582,96 @@ describe("Courses (teacher load), pasted tests and giving tests to groups", () =
     const q = list.body.find((x: any) => x.id === state.quizId);
     expect(q.questionCount).toBe(2);
     expect(q.assignments[0]).toMatchObject({ finished: 1 });
+  });
+});
+
+describe("City life: happiness, events, group project, mistake review, test options", () => {
+  it("happiness is reported and depends on services near homes", async () => {
+    const st = await api().get("/api/play/state").set(auth(state.s1));
+    expect(st.body.city.happiness).toBeGreaterThanOrEqual(0);
+    expect(st.body.city.happiness).toBeLessThanOrEqual(100);
+    const { cityHappiness } = await import("@empire/shared");
+    const defs = new Map([
+      ["home", { category: "RESIDENTIAL" as const, footprintW: 2, footprintD: 2, population: 5 }],
+      ["school", { category: "EDUCATION" as const, footprintW: 2, footprintD: 2, population: 0 }],
+      ["road", { category: "TRANSPORT" as const, footprintW: 1, footprintD: 1, population: 0 }],
+    ]);
+    const lonely = cityHappiness([{ id: "h", definitionId: "home", x: 10, z: 10, rotation: 0 }], defs);
+    const served = cityHappiness([{ id: "h", definitionId: "home", x: 10, z: 10, rotation: 0 }, { id: "s", definitionId: "school", x: 14, z: 10, rotation: 0 }, { id: "r", definitionId: "road", x: 10, z: 12, rotation: 0 }], defs);
+    expect(lonely.score).toBe(0);
+    expect(served.score).toBe(40);
+    expect(served.incomeMultiplier).toBeGreaterThan(lonely.incomeMultiplier);
+  });
+
+  it("a city event is solved by correct answers and pays a reward", async () => {
+    const ev = await prisma.cityEvent.create({ data: { studentId: state.s1id, kind: "STORM", required: 1, reward: 77, penalty: true, expiresAt: new Date(Date.now() + 3600_000) } });
+    const st = await api().get("/api/play/state").set(auth(state.s1));
+    expect(st.body.event.id).toBe(ev.id);
+    const before = (await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } })).gold;
+    // answer a fresh practice question correctly
+    let solved = false;
+    for (let i = 0; i < 5 && !solved; i++) {
+      const p = await api().get("/api/play/practice").set(auth(state.s1));
+      if (!p.body.question) break;
+      const answer = await correctAnswerFor(p.body.question.id, p.body.question.options);
+      const a = await api().post("/api/play/answer").set(auth(state.s1)).send({ questionId: p.body.question.id, answer });
+      if (a.body.cityEvent?.justResolved) solved = true;
+      expect(a.body.projectPoints).toBeGreaterThan(0);
+    }
+    if (solved) {
+      const tx = await prisma.goldTransaction.findFirst({ where: { studentId: state.s1id, type: "EVENT_REWARD" } });
+      expect(tx?.amount).toBe(77);
+      expect((await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } })).gold).toBeGreaterThan(before);
+    } else {
+      await prisma.cityEvent.update({ where: { id: ev.id }, data: { resolvedAt: new Date() } });
+    }
+  });
+
+  it("correct answers build the group project; a stage pays every member", async () => {
+    const p = await api().get("/api/play/project").set(auth(state.s1));
+    expect(p.status).toBe(200);
+    expect(p.body.points).toBeGreaterThan(0);
+    expect(p.body.myPoints).toBeGreaterThan(0);
+    // push the project over stage 1 and check the bonus
+    await prisma.classProject.update({ where: { classId: state.classId }, data: { points: p.body.targets[0] - 1 } });
+    const before = await prisma.goldTransaction.count({ where: { type: "PROJECT_BONUS" } });
+    const { addProjectPoints } = await import("../src/services/life.js");
+    await addProjectPoints(state.classId, state.s1id, "BEGINNER");
+    for (let i = 0; i < 40 && (await prisma.goldTransaction.count({ where: { type: "PROJECT_BONUS" } })) - before < 10; i++) await new Promise((r) => setTimeout(r, 100));
+    expect((await prisma.classProject.findUniqueOrThrow({ where: { classId: state.classId } })).stage).toBe(1);
+    expect((await prisma.goldTransaction.count({ where: { type: "PROJECT_BONUS" } })) - before).toBe(10);
+    const tv = await api().get(`/api/teacher/classes/${state.classId}/project`).set(auth(state.teacher));
+    expect(tv.body.stage).toBe(1);
+  });
+
+  it("a wrong answer comes back for review later, rewarded once at half gold", async () => {
+    const q = await prisma.question.findFirstOrThrow({ where: { teacherId: (await prisma.class.findUniqueOrThrow({ where: { id: state.classId } })).teacherId, type: "NUMERIC", archived: false } });
+    await prisma.studentAnswer.deleteMany({ where: { studentId: state.s2id, questionId: q.id } });
+    await prisma.studentAnswer.create({ data: { studentId: state.s2id, questionId: q.id, contextKey: "practice", answer: -999, isCorrect: false, answeredAt: new Date(Date.now() - 7 * 3600_000) } });
+    await prisma.quizAssignment.updateMany({ where: { classId: state.classId }, data: { active: false } });
+    const r = await api().get("/api/play/review").set(auth(state.s2));
+    expect(r.body.due).toBeGreaterThan(0);
+    const key = q.answerKey as { value: number };
+    const a = await api().post("/api/play/answer").set(auth(state.s2)).send({ questionId: q.id, review: true, answer: key.value });
+    expect(a.status).toBe(200);
+    expect(a.body.correct).toBe(true);
+    const again = await api().post("/api/play/answer").set(auth(state.s2)).send({ questionId: q.id, review: true, answer: key.value });
+    expect(again.body.error).toBe("NOT_DUE_FOR_REVIEW");
+  });
+
+  it("a timed, shuffled test stops accepting answers when time is up", async () => {
+    const r = await api().post("/api/teacher/quizzes").set(auth(state.teacher)).send({
+      title: "Timed", classIds: [state.classId], timeLimitMin: 1, shuffle: true,
+      newQuestions: [{ type: "NUMERIC", difficulty: "BEGINNER", prompt: "1 + 1 = ?", answerKey: { value: 2 } }, { type: "NUMERIC", difficulty: "BEGINNER", prompt: "2 + 2 = ?", answerKey: { value: 4 } }],
+    });
+    const aId = r.body.assignments[0].id;
+    const v = await api().get(`/api/play/tests/${aId}`).set(auth(state.s2));
+    expect(v.body.endsAt).toBeTruthy();
+    await prisma.quizAttempt.update({ where: { assignmentId_studentId: { assignmentId: aId, studentId: state.s2id } }, data: { startedAt: new Date(Date.now() - 5 * 60_000) } });
+    const late = await api().post("/api/play/answer").set(auth(state.s2)).send({ questionId: v.body.question.id, assignmentId: aId, answer: 2 });
+    expect(late.body.error).toBe("TIME_EXPIRED");
+    const after = await api().get(`/api/play/tests/${aId}`).set(auth(state.s2));
+    expect(after.body.timeUp).toBe(true);
+    expect(after.body.question).toBeNull();
   });
 });

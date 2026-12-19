@@ -6,6 +6,7 @@ import { Badge, Button, Card, ConfirmDialog, Empty, Field, Input, Modal, PageLoa
 import { useT } from "../../i18n";
 import { api } from "../../lib/api";
 import { PageHeader, StudentCard, useApi, useLiveStudents } from "./shared";
+import { ProjectPanel } from "../../components/LifePanels";
 import { AddStudentButton, StudentsTable, ViewToggle } from "./StudentManage";
 
 interface ClassRow { id: string; name: string; description: string; accessCode: string; studentCount: number; online: number; joinOpen: boolean; activeSession: unknown; activeLesson: { id: string; title: string } | null }
@@ -116,6 +117,11 @@ export function ClassDetail() {
           <Link to={`/teacher/lessons?classId=${id}`}><Button className="mt-4" variant="secondary">{t("newLesson")}</Button></Link>
         </Card>
       </div>
+
+      <Card className="mt-4 p-5" data-testid="class-project">
+        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">{t("projectTitle")}</h2>
+        <ProjectPanel url={`/teacher/classes/${data.id}/project`} onReset={() => api(`/teacher/classes/${data.id}/project/reset`, { method: "POST" })} />
+      </Card>
 
       <div className="mb-3 mt-8 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">{t("students")} ({students.length})</h2>

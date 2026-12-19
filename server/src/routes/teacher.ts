@@ -15,6 +15,7 @@ import { leaderboard } from "../services/leaderboard.js";
 import { emitStudentProgress, studentCards } from "../services/notify.js";
 import { computeStats } from "../services/progression.js";
 import { techTreeForStudent } from "../services/tech.js";
+import { projectView, resetProject } from "../services/life.js";
 
 export const teacherRouter = Router();
 teacherRouter.use(...teacherOnly);
@@ -353,6 +354,18 @@ teacherRouter.delete("/students/:studentId", ah(async (req, res) => {
   const s = await prisma.studentProfile.findUniqueOrThrow({ where: { id: m.studentId }, select: { userId: true } });
   await prisma.user.delete({ where: { id: s.userId } }); // cascades to profile, city, wallet, answers…
   res.json({ ok: true });
+}));
+
+// ───────────── Group project ─────────────
+teacherRouter.get("/classes/:id/project", ah(async (req, res) => {
+  const c = await ownedClass(req.auth!.pid, req.params.id);
+  res.json(await projectView(c.id));
+}));
+/** Start the group project over (e.g. new semester). Bonuses already paid stay with the students. */
+teacherRouter.post("/classes/:id/project/reset", ah(async (req, res) => {
+  const c = await ownedClass(req.auth!.pid, req.params.id);
+  await resetProject(c.id);
+  res.json(await projectView(c.id));
 }));
 
 // ───────────── Analytics ─────────────

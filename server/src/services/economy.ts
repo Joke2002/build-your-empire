@@ -20,7 +20,7 @@ export async function lockWallet(tx: Tx, studentId: string): Promise<LockedWalle
 interface TxExtras { questionId?: string; buildingId?: string; definitionId?: string; idempotencyKey?: string }
 
 /** Earning types count toward totalEarned (used for progression & leaderboards). Refunds do not. */
-const EARNING: TransactionType[] = ["QUESTION_REWARD", "STREAK_BONUS", "MISSION_REWARD", "PASSIVE_INCOME", "TEACHER_ADJUSTMENT"];
+const EARNING: TransactionType[] = ["QUESTION_REWARD", "STREAK_BONUS", "MISSION_REWARD", "PASSIVE_INCOME", "TEACHER_ADJUSTMENT", "PROJECT_BONUS", "EVENT_REWARD"];
 
 export async function applyGold(
   tx: Tx,
