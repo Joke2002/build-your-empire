@@ -531,6 +531,12 @@ export const en = {
   "soundsLabel": "Sounds",
   "soundsOff": "Off",
   "soundsOn": "On (stadium, sirens, rain, fireworks)",
+  "dropBroken": "Remove {n} broken",
+  "titleAuto": "Filled in from the text",
+  "testSettings": "Groups and settings",
+  "groupsN": "for {n} groups",
+  "minShort": "min",
+  "groupsLater": "no groups yet (can assign later)",
 } as const;
 
 export type Dict = Record<keyof typeof en, string>;

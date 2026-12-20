@@ -520,4 +520,10 @@ export const ru: Dict = {
   "soundsLabel": "Звуки",
   "soundsOff": "Выкл.",
   "soundsOn": "Вкл. (стадион, сирена, дождь, салют)",
+  "dropBroken": "Убрать {n} вопр. с ошибками",
+  "titleAuto": "Заполнится из текста",
+  "testSettings": "Группы и настройки",
+  "groupsN": "для {n} групп",
+  "minShort": "мин",
+  "groupsLater": "группы не выбраны (можно позже)",
 };

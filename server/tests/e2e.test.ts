@@ -512,6 +512,21 @@ describe("Courses (teacher load), pasted tests and giving tests to groups", () =
     expect(r.questions.every((q) => q.problems.length === 0)).toBe(true);
   });
 
+  it("understands typical AI chat output: chatter, emoji, bold answers, answer key at the end", async () => {
+    const { parseQuestionsText, guessTestTitle } = await import("@empire/shared");
+    const chat = `Албетте! Мына «Python негиздери» темасы боюнча тест:\n\n### 1. Өзгөрмөнү кантип түзөбүз?\n- A) var x = 5\n- B) x = 5\n\n✅ **Жооп:** B) x = 5\n\n### 2. Кайсы туура?\n**b) [] тизме**\na) () тизме\n\nДагы керек болсо айтыңыз! 😊`;
+    const r1 = parseQuestionsText(chat);
+    expect(r1.questions.length).toBe(2);
+    expect(r1.questions.every((q) => q.problems.length === 0)).toBe(true);
+    expect(r1.questions[1].options.find((o) => o.isCorrect)?.text).toBe("[] тизме");
+    expect(guessTestTitle(chat)).toBe("Python негиздери");
+    const keyed = parseQuestionsText(`1. 1 байт?\nа) 4\nб) 8\n\n2. Борбор?\nа) Ош\nб) Бишкек\n\nЖооптор:\n1 – б\n2 – б`);
+    expect(keyed.questions.map((q) => q.options.findIndex((o) => o.isCorrect))).toEqual([1, 1]);
+    const tf = parseQuestionsText(`1. Цикл while работает, пока условие истинно.\n* Верно\n* Неверно\nОтвет: Верно`);
+    expect(tf.questions[0].type).toBe("TRUE_FALSE");
+    expect(tf.questions[0].options.map((o) => o.isCorrect)).toEqual([true, false]);
+  });
+
   it("teacher creates a course for groups, a test from pasted questions, and gives it to a group", async () => {
     const c = await api().post("/api/teacher/courses").set(auth(state.teacher)).send({ name: "Python программалоо", classIds: [state.classId] });
     expect(c.status).toBe(201);

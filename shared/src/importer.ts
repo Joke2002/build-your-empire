@@ -40,7 +40,7 @@ const EXPLAIN_RE = /^(?:түшүндүрмө|түшүндүрүү|эскертү
 const NUMBER_RE = /^(?:(?:суроо|вопрос|question|задание|тапшырма|q)\s*№?\s*(\d{1,3})\s*[.):\-–—]?\s*|№?\s*(\d{1,3})\s*[.)](?:\s+|$)|№\s*(\d{1,3})\s*[:\-–—]?\s*|(\d{1,3})\s*:\s+)(.*)$/iu;
 // Option labels: "A)", "a.", "А)", "б.", "(c)", "1)" handled separately, "-" / "•" bullets.
 const OPTION_RE = /^(?:\(?([A-Ha-hА-Иа-иЁё])[).:]|\[([ xXхХ✓✔*+])?\]|[-•●▪◦+*])\s*(.+)$/u;
-const MARK_RE = /\s*[-–—]?\s*\(?\s*(?:✓|✔|✅|☑|\*|\+|правильно|туура|correct|верно)\s*\)?\s*$/iu;
+const MARK_RE = /(?:\s*[-–—]?\s*[(\[]?\s*(?:✓|✔️?|✅|☑️?|\*|\+)|(?:\s+[-–—]?\s*|\s*[-–—(\[]\s*)(?:правильн(?:о|ый(?:\s+ответ)?)|туура(?:\s+жооп)?|correct(?:\s+answer)?|верно|верный(?:\s+ответ)?))\s*[)\]]?\s*$/iu;
 // "1) вариант" — numeric option labels, only when questions are numbered "1." (see splitBlocks).
 const DIGIT_OPTION_RE = /^(\d{1,2})\)\s*(.+)$/u;
 
@@ -111,7 +111,22 @@ function parseBlock(b: RawBlock, digitOptions = false): ImportedQuestion | null 
   let inCode = false;
   let section: "prompt" | "options" | "answer" | "explanation" = "prompt";
 
+  // "1) 2+2=?  a) 3  b) 4   Answer: b" — question, options and answer on one line
+  const expanded: string[] = [];
   b.lines.forEach((raw, idx) => {
+    if (/^\s*```/.test(raw)) { expanded.push(raw); return; }
+    let rest = raw;
+    const ans = rest.match(/^(.*?\S)\s{2,}((?:answer|ответ|жооп|туура\s+жооп)\s*[:：].*)$/iu);
+    const tail = ans ? ans[2] : null;
+    if (ans) rest = ans[1];
+    if (idx === 0) {
+      const split = rest.match(/^(.*?[?？:])\s+(\(?[A-Da-dА-Га-г][).]\s.*)$/u) ?? rest.match(/^(.*?\S)\s{2,}(\(?[A-Da-dА-Га-г][).]\s.*)$/u);
+      if (split && [...split[2].matchAll(/(?:^|\s)[A-Da-dА-Га-г][).]\s/gu)].length >= 2) { expanded.push(split[1], split[2]); if (tail) expanded.push(tail); return; }
+    }
+    expanded.push(rest);
+    if (tail) expanded.push(tail);
+  });
+  expanded.forEach((raw, idx) => {
     if (/^\s*```/.test(raw)) { inCode = !inCode; return; }
     if (inCode) { code.push(raw.replace(/\s+$/, "")); return; }
     let l = clean(raw);
@@ -157,7 +172,7 @@ function parseBlock(b: RawBlock, digitOptions = false): ImportedQuestion | null 
       options[options.length - 1].text += " " + l;
       return;
     }
-    if (section === "answer") { answer = `${answer ?? ""} ${l}`.trim(); return; }
+    if (section === "answer") { if (!answer) answer = l; return; } // text after the answer (AI chatter) is ignored
     promptLines.push(l);
   });
 
@@ -260,22 +275,102 @@ function fromJson(text: string): ImportResult | null {
   return parseQuestionsText(lines.join("\n\n"), false);
 }
 
+// ── Clean-up of what AI chats typically add ──────────────────────────────────────────────
+const LEAD_EMOJI_RE = /^\s*(?:[-•*]\s*)?((?:✅|✔️?|☑️?|✓)|(?:👉|➡️?|🔹|🔸|▶️?|⭐|📌|❓|❗|✏️?|📝|🟢|🔵|💡)+)\s*/u;
+const OPTION_LABEL_RE = /^\(?[A-Ha-hА-Иа-иЁё][).:]\s*\S/u;
+const OPTIONS_HEADING_RE = /^(?:варианты(?:\s+ответов?)?|варианттар|жооп\s+варианттары|options|choices|answer\s+choices)\s*:?\s*$/iu;
+// "Жооптор:", "Туура жооптор:", "Ответы:", "Правильные ответы:", "Answer key:", "Ключ:" — a key for all questions
+const KEY_HEAD_RE = /^(?:туура\s+жооптор(?:у)?|жооптор(?:у)?|жооп\s+ачкычы|ачкыч|(?:правильные\s+)?ответы(?:\s+к\s+тесту)?|ключ(?:и)?(?:\s+(?:к\s+тесту|ответов))?|(?:correct\s+)?answers|answer\s+key|key)\s*[:：\-–—]?\s*(.*)$/iu;
+// "1 – б", "2) B", "3. в", "4: Бишкек", "| 1 | B |"
+const PAIR_RE = /(\d{1,3})\s*(?:[-–—.):=→|]|\s)\s*\|?\s*\(?([A-Ha-hА-Иа-иЁё])(?![\p{L}])\)?/gu;
+const PAIR_LINE_RE = /^\|?\s*(?:\d{1,3}\s*(?:[-–—.):=→|]|\s)\s*\|?\s*\(?[A-Ha-hА-Иа-иЁё]\)?\s*\|?\s*[,;]?\s*)+$/u;
+
+/** Normalises one pasted line: emoji bullets, "- A) …" bullets, whole-line bold options, "✅ B) …". */
+function normaliseLine(raw: string): string {
+  let l = raw.replace(/\u00a0/g, " ");
+  let check = false;
+  const em = l.match(LEAD_EMOJI_RE);
+  if (em) { check = /[✅✔☑✓]/u.test(em[1]); l = l.slice(em[0].length); }
+  // "- A) text" → "A) text"
+  l = l.replace(/^\s*[-•●▪◦*+]\s+(?=\(?[A-Ha-hА-Иа-иЁё][).:]\s)/u, "");
+  // "**b) CSS**" (the AI marked the right option in bold)
+  const bold = l.match(/^\s*\*\*\s*(\(?[A-Ha-hА-Иа-иЁё][).:].+?)\s*\*\*\s*$/u);
+  if (bold) { l = bold[1]; check = true; }
+  if (check && OPTION_LABEL_RE.test(clean(l))) l = `${l} ✓`;
+  return l;
+}
+
+/** Finds an answer key written after all questions and removes it from the lines. */
+function extractKey(lines: string[]): { lines: string[]; key: Map<number, string> } {
+  const key = new Map<number, string>();
+  const addPairs = (s: string) => { for (const m of s.matchAll(PAIR_RE)) if (!key.has(Number(m[1]))) key.set(Number(m[1]), m[2]); };
+  let head = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = clean(lines[i]).replace(/^\|\s*|\s*\|$/g, "");
+    if (KEY_HEAD_RE.test(l) && !ANSWER_RE.test(l)) { head = i; break; }
+  }
+  if (head > 0) {
+    const out = lines.slice(0, head);
+    const m = clean(lines[head]).match(KEY_HEAD_RE);
+    if (m?.[1]) addPairs(m[1]);
+    for (const raw of lines.slice(head + 1)) {
+      const l = clean(raw);
+      if (!l || /^\|?[\s:|-]+\|?$/.test(l)) continue; // table rules
+      const free = l.match(/^\|?\s*(\d{1,3})\s*(?:[-–—.):=→|])\s*\|?\s*(.+?)\s*\|?$/u);
+      if (PAIR_LINE_RE.test(l)) addPairs(l);
+      else if (free) { if (!key.has(Number(free[1]))) key.set(Number(free[1]), free[2]); }
+      else if (/^\|/.test(l)) continue; // table header
+      else break; // chatter after the key
+    }
+    if (key.size) return { lines: out, key };
+  }
+  // no heading: trailing lines made only of "1-B, 2-A" pairs
+  let end = lines.length;
+  while (end > 0 && !clean(lines[end - 1])) end--;
+  let start = end;
+  const tableJunk = (l: string) => /^\|/.test(l) && !/[?？]/.test(l) && !PAIR_LINE_RE.test(l); // "| Суроо | Жооп |", "|---|---|"
+  while (start > 0 && (PAIR_LINE_RE.test(clean(lines[start - 1])) || (tableJunk(clean(lines[start - 1])) && start < end))) start--;
+  const pairCount = lines.slice(start, end).reduce((n, l) => n + [...clean(l).matchAll(PAIR_RE)].length, 0);
+  if (start < end && start > 0 && pairCount >= 2) {
+    lines.slice(start, end).forEach((l) => addPairs(clean(l)));
+    return { lines: lines.slice(0, start), key };
+  }
+  return { lines, key };
+}
+
 /** Parses pasted text into questions. Never throws. */
 export function parseQuestionsText(text: string, tryJson = true): ImportResult {
   if (tryJson) { const j = fromJson(text); if (j) return j; }
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const normalised = text.replace(/\r\n?/g, "\n").split("\n").map(normaliseLine).filter((l) => !OPTIONS_HEADING_RE.test(clean(l)));
+  const { lines, key } = extractKey(normalised);
   const questions: ImportedQuestion[] = [];
   const skipped: ImportResult["skipped"] = [];
   const digitOptions = hasDigitOptions(lines);
+  let ordinal = 0;
   for (const b of splitBlocks(lines, digitOptions)) {
+    if (key.size) {
+      // put the key's answer into the block (by the question's own number, else by order)
+      const first = clean(b.lines[0]).match(NUMBER_RE);
+      const num = first ? Number(first[1] ?? first[2] ?? first[3] ?? first[4]) : null;
+      const looksLikeQuestion = b.lines.some((l) => OPTION_RE.test(clean(l)));
+      if (looksLikeQuestion) ordinal++;
+      const k = key.get(num ?? ordinal) ?? (num === null ? undefined : key.get(ordinal));
+      if (k && !b.lines.some((l) => ANSWER_RE.test(clean(l)))) b.lines.push(`Answer: ${k}`);
+    }
     const q = parseBlock(b, digitOptions);
     if (q) questions.push(q);
     else skipped.push({ line: b.line, text: b.lines.join("\n").slice(0, 200) });
   }
-  // A lone heading before the first question ("Тест: Python негиздери") is not a question.
-  if (questions.length > 1 && questions[0].type !== "MULTIPLE_CHOICE" && questions[0].problems.includes("ANSWER_MISSING") && !/[?？]/.test(questions[0].prompt)) {
-    const h = questions.shift()!;
-    skipped.unshift({ line: h.line, text: h.prompt });
+  // Text around the questions ("Sure! Here are 10 questions…", "Good luck!", a "Test: …" heading)
+  // is not a question: no options, no answer and no question mark.
+  if (questions.some((q) => q.type === "MULTIPLE_CHOICE" || q.type === "TRUE_FALSE")) {
+    for (let i = questions.length - 1; i >= 0; i--) {
+      const q = questions[i];
+      if (q.options.length === 0 && q.problems.includes("ANSWER_MISSING") && !/[?？]/.test(q.prompt)) {
+        questions.splice(i, 1);
+        skipped.unshift({ line: q.line, text: q.prompt.slice(0, 200) });
+      }
+    }
   }
   return { questions, skipped };
 }
@@ -315,4 +410,17 @@ D) вариант
 Түшүндүрмө: кыскача эмне үчүн
 
 Ар бир суроодо бир гана туура жооп болсун.`;
+}
+
+/** A title for the test guessed from the pasted text ("Тест: Python негиздери", "по теме «…»", a heading). */
+export function guessTestTitle(text: string): string | null {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n").map((l) => clean(l.replace(LEAD_EMOJI_RE, ""))).filter(Boolean).slice(0, 6);
+  for (const l of lines) {
+    if (NUMBER_RE.test(l) || OPTION_RE.test(l)) break; // reached the first question
+    const quoted = l.match(/[«"“]([^»"”]{3,80})[»"”]/u);
+    if (quoted) return quoted[1].trim();
+    const named = l.match(/^(?:тест|test|тема|тема теста|тестин темасы|темасы|topic|quiz)\s*[:：\-–—]\s*(.{3,100})$/iu);
+    if (named) return named[1].replace(/[.!:]+$/, "").trim();
+  }
+  return null;
 }

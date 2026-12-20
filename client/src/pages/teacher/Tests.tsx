@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertTriangle, BarChart3, Check, ClipboardCopy, ClipboardList, FileSpreadsheet, Lock, Pencil, Plus, Presentation, Send, Sparkles, Trash2, Unlock, Users, X } from "lucide-react";
-import { DIFFICULTIES, aiPromptTemplate, parseQuestionsText, type Difficulty, type ImportedQuestion } from "@empire/shared";
+import { DIFFICULTIES, aiPromptTemplate, guessTestTitle, parseQuestionsText, type Difficulty, type ImportedQuestion } from "@empire/shared";
 import { Badge, Button, Card, ConfirmDialog, Empty, Field, Input, Modal, PageLoader, Select, Textarea, cx, toast } from "../../components/ui";
 import { useLang, useT } from "../../i18n";
 import { api } from "../../lib/api";
@@ -213,8 +213,10 @@ function issues(q: Draft): string[] {
 function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved }: { test: TestRow | null; courses: CourseRow[]; classes: ClassLite[]; defaultCourseId?: string; onClose: () => void; onSaved: () => void }) {
   const { t, err } = useT();
   const lang = useLang((s) => s.lang);
-  const [step, setStep] = useState<1 | 2>(test ? 2 : 1);
-  const [courseId, setCourseId] = useState(test?.course?.id ?? defaultCourseId ?? (courses.length === 1 ? courses[0].id : ""));
+  // One screen: paste the text and the test is ready; title, course and groups are filled in automatically.
+  const lastCourse = (() => { try { return localStorage.getItem("bye.lastCourse") ?? ""; } catch { return ""; } })();
+  const [courseId, setCourseId] = useState(test?.course?.id ?? defaultCourseId ?? (courses.length === 1 ? courses[0].id : courses.some((c) => c.id === lastCourse) ? lastCourse : ""));
+  const [titleTouched, setTitleTouched] = useState(!!test);
   const course = courses.find((c) => c.id === courseId);
   const [title, setTitle] = useState(test?.title ?? "");
   const [description, setDescription] = useState(test?.description ?? "");
@@ -230,7 +232,7 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
   const [busy, setBusy] = useState(false);
   const [aiTopic, setAiTopic] = useState("");
   const [aiCount, setAiCount] = useState(10);
-  const bank = useApi<BankQ[]>(step === 2 && tab === "bank" ? `/teacher/questions${courseId ? `?courseId=${courseId}` : ""}` : null);
+  const bank = useApi<BankQ[]>(tab === "bank" ? `/teacher/questions${courseId ? `?courseId=${courseId}` : ""}` : null);
 
   // When the course changes on a new test, pre-select the groups of that course.
   useEffect(() => { if (!test && course) setClassIds(course.classes.map((c) => c.id)); }, [course, test]);
@@ -240,8 +242,10 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
     const h = setTimeout(() => {
       if (!text.trim()) { setDrafts([]); return; }
       setDrafts(parseQuestionsText(text).questions.map((q, i) => ({ ...q, key: i })));
+      if (!titleTouched) setTitle(guessTestTitle(text) ?? (course ? `${course.name} — ${new Date().toLocaleDateString()}` : t("newTest")));
     }, 250);
     return () => clearTimeout(h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);
 
   const blocking = drafts.filter((d) => issues(d).length).length;
@@ -260,6 +264,7 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
         newQuestions: drafts.map((d) => ({ type: d.type, difficulty, prompt: d.prompt.trim(), codeSnippet: d.codeSnippet, explanation: d.explanation, options: d.options, answerKey: d.answerKey })),
       };
       await api(test ? `/teacher/quizzes/${test.id}` : "/teacher/quizzes", { method: test ? "PUT" : "POST", body });
+      try { if (courseId) localStorage.setItem("bye.lastCourse", courseId); } catch { /* private mode */ }
       toast(t("testSaved"), "success");
       onSaved();
     } catch (e) {
@@ -268,44 +273,33 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
     } finally { setBusy(false); }
   };
 
-  const footer = step === 1
-    ? <><Button variant="secondary" onClick={onClose}>{t("cancel")}</Button><Button disabled={!title.trim() || (courses.length > 0 && !courseId)} onClick={() => setStep(2)} data-testid="test-next">{t("next")} →</Button></>
-    : <>
+  const footer = (
+      <>
         <span className="w-full text-sm text-slate-400 sm:mr-auto sm:w-auto">{t("testQuestionsN", { n: total })}{blocking > 0 && <span className="ml-2 text-rose-300">• {t("problemsCount", { n: blocking })}</span>}</span>
-        {!test && <Button variant="secondary" onClick={() => setStep(1)}>← {t("back")}</Button>}
+        {blocking > 0 && <Button variant="secondary" onClick={() => setDrafts(drafts.filter((d) => !issues(d).length))} data-testid="drop-broken">{t("dropBroken", { n: blocking })}</Button>}
         <Button loading={busy} disabled={!total || !title.trim() || blocking > 0} onClick={save} data-testid="save-test">{classIds.length ? <><Send className="size-4" /> <span className="sm:hidden">{t("save")}</span><span className="hidden sm:inline">{t("saveAndAssign")}</span></> : t("save")}</Button>
-      </>;
+      </>
+  );
 
   return (
-    <Modal open onClose={onClose} wide="xl" title={<span className="flex items-center gap-2">{test ? t("editTest") : t("newTest")} <span className="text-sm font-normal text-slate-400">{t("step", { n: step })}/2</span></span>} footer={footer}>
-      {step === 1 ? (
+    <Modal open onClose={onClose} wide="xl" title={<span className="flex items-center gap-2">{test ? t("editTest") : t("newTest")}</span>} footer={footer}>
+      {(
         <div className="space-y-4">
-          {courses.length === 0 ? (
-            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-400/10 p-3 text-sm text-amber-100 ring-1 ring-amber-300/30"><AlertTriangle className="size-5" /><span className="flex-1">{t("needCourseFirst")}</span><Link to="/teacher/courses"><Button size="sm" variant="gold">{t("addCourse")}</Button></Link></div>
-          ) : (
-            <Field label={t("testCourse")}>
-              <Select value={courseId} onChange={(e) => setCourseId(e.target.value)} data-testid="test-course">
-                <option value="">— {t("chooseCourse")} —</option>
-                {courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </Select>
-            </Field>
-          )}
-          <div className="grid gap-3 sm:grid-cols-[1fr_200px]">
-            <Field label={t("testTitle")}><Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} data-testid="test-title" /></Field>
-            <Field label={t("difficultyForAll")}><Select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>{DIFFICULTIES.map((d) => <option key={d} value={d}>{t(`d.${d}`)}</option>)}</Select></Field>
+          <div className="grid gap-3 sm:grid-cols-[1fr_220px]">
+            <Field label={t("testTitle")}><Input value={title} onChange={(e) => { setTitle(e.target.value); setTitleTouched(true); }} maxLength={120} placeholder={t("titleAuto")} data-testid="test-title" /></Field>
+            <Field label={t("testCourse")}><Select value={courseId} onChange={(e) => setCourseId(e.target.value)} data-testid="test-course"><option value="">{t("noCourse")}</option>{courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
           </div>
-          <Field label={t("testDescription")}><Textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} className="min-h-14" /></Field>
-          <TestOptions {...{ timeLimit, setTimeLimit, shuffle, setShuffle, due, setDue }} />
-          <Field label={t("chooseGroups")}><GroupPicker classes={classes} value={classIds} onChange={setClassIds} preferred={course?.classes.map((c) => c.id)} /></Field>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {test && (
-            <div className="grid gap-3 sm:grid-cols-[1fr_200px]">
-              <Field label={t("testTitle")}><Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} /></Field>
-              <Field label={t("testCourse")}><Select value={courseId} onChange={(e) => setCourseId(e.target.value)}><option value="">{t("noCourse")}</option>{courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+          <details className="rounded-xl border border-white/10 bg-white/[0.03] p-3" open={!!test}>
+            <summary className="cursor-pointer text-sm font-medium text-slate-200">{t("testSettings")} <span className="font-normal text-slate-400">— {classIds.length ? t("groupsN", { n: classIds.length }) : t("groupsLater")}{timeLimit ? ` · ${timeLimit} ${t("minShort")}` : ""}</span></summary>
+            <div className="mt-3 space-y-3">
+              <Field label={t("chooseGroups")}><GroupPicker classes={classes} value={classIds} onChange={setClassIds} preferred={course?.classes.map((c) => c.id)} /></Field>
+              <TestOptions {...{ timeLimit, setTimeLimit, shuffle, setShuffle, due, setDue }} />
+              <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
+                <Field label={t("difficultyForAll")}><Select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>{DIFFICULTIES.map((d) => <option key={d} value={d}>{t(`d.${d}`)}</option>)}</Select></Field>
+                <Field label={t("testDescription")}><Textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} className="min-h-10" /></Field>
+              </div>
             </div>
-          )}
+          </details>
           {kept.length > 0 && (
             <div className="space-y-1">
               <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{t("testQuestionsN", { n: kept.length })}</div>
@@ -360,8 +354,6 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
               })}
             </div>
           )}
-          {test && <TestOptions {...{ timeLimit, setTimeLimit, shuffle, setShuffle, due, setDue }} />}
-          {test && <Field label={t("chooseGroups")}><GroupPicker classes={classes} value={classIds} onChange={setClassIds} preferred={course?.classes.map((c) => c.id)} /></Field>}
         </div>
       )}
     </Modal>
