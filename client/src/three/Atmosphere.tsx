@@ -19,7 +19,8 @@ function nightness(phase: number): number {
 const DAY_BG = new THREE.Color("#a9d3f2"), NIGHT_BG = new THREE.Color("#0b1530");
 const DAY_FOG = new THREE.Color("#c4e0f5"), NIGHT_FOG = new THREE.Color("#101b38"), RAIN_BG = new THREE.Color("#8d9aa8");
 const SUN_DAY = new THREE.Color("#fff4e0"), SUN_DUSK = new THREE.Color("#ff9a5a"), MOON = new THREE.Color("#9fb4ff");
-const SKIP_EMISSIVE = new Set(["taillight"]);
+const SKIP_EMISSIVE = new Set(["taillight", "sirenA", "sirenB", "lightRed", "lightBlue"]);
+const WINDOW_GLOW = new THREE.Color("#ffc46b");
 /** ?time=night / ?time=dusk in the address bar shows that time of day (for teachers' demos). */
 const forced = (() => { const v = new URLSearchParams(location.search).get("time"); return v === "night" ? 0.84 : v === "dusk" ? 0.71 : v === "day" ? 0.3 : null; })();
 /** Foliage / grass materials recoloured by season (shared by every copy of a model, so this is cheap). */
@@ -40,6 +41,7 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
   const sky = useRef<THREE.Mesh>(null);
   const lastScan = useRef(-10);
   const glowing = useRef<THREE.MeshStandardMaterial[]>([]);
+  const windows = useRef<THREE.MeshStandardMaterial[]>([]);
   const bg = useMemo(() => new THREE.Color(), []);
   const fogC = useMemo(() => new THREE.Color(), []);
 
@@ -72,7 +74,7 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
     const phase = forced ?? (dayNight === "day" ? 0.3 : ((t + DAY_SECONDS * 0.25) % DAY_SECONDS) / DAY_SECONDS);
     const n = nightness(phase);
     updateWeather(t, weatherMode, storm);
-    weather.night = n;
+    weather.night = n; weather.phase = phase; weather.outage = outage;
     const gloom = weather.clouds * 0.35 + weather.precip * 0.35; // overcast / rain darkens the day
     // sun path: rises in the east, sets in the west during the "day" part of the phase
     const dayT = Math.min(1, phase / 0.76);
@@ -96,19 +98,26 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
     if (t - lastScan.current > 3) {
       lastScan.current = t;
       const list: THREE.MeshStandardMaterial[] = [];
+      const panes: THREE.MeshStandardMaterial[] = [];
       scene.traverse((o) => {
         const mesh = o as THREE.Mesh;
         if (!mesh.isMesh) return;
         const m = mesh.material as THREE.MeshStandardMaterial;
+        // dark window glass of buildings lights up at night (vehicles are marked noGlow)
+        if (m && !Array.isArray(m) && m.name === "glass" && !m.userData.noGlow && m.emissive) { panes.push(m); return; }
         if (!m || Array.isArray(m) || !m.emissive || SKIP_EMISSIVE.has(m.name)) return;
         if (m.userData.baseEI === undefined) { if (m.emissiveIntensity <= 0 || m.emissive.getHex() === 0) return; m.userData.baseEI = m.emissiveIntensity; }
         list.push(m);
       });
       glowing.current = [...new Set(list)];
+      windows.current = [...new Set(panes)];
     }
     // power outage: the city's lights go out
     const glow = outage ? 0.05 : 1 + 2.6 * Math.max(n, gloom * 0.5);
     for (const m of glowing.current) m.emissiveIntensity = m.userData.baseEI * glow;
+    // at night (and in heavy gloom) the remaining windows glow warm too; off by day
+    const pane = outage ? 0 : Math.max(n, gloom * 0.4) * 0.55;
+    for (const m of windows.current) { m.emissive.set(WINDOW_GLOW); m.emissiveIntensity = pane; }
   });
 
   return (

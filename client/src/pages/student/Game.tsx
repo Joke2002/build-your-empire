@@ -18,6 +18,7 @@ const translateNow = (k: string, v?: Record<string, string | number>) => transla
 import { api, ApiError } from "../../lib/api";
 import { getSocket } from "../../lib/socket";
 import { useAuth } from "../../store/auth";
+import { setSoundEnabled } from "../../audio/sound";
 import { currentSeason, useAtmosPrefs, useCatalog, useQuality } from "../../store/catalog";
 import { CityScene, type CityMode } from "../../three/CityScene";
 import { LeaderboardTable, LB_CATEGORIES } from "../teacher/Insights";
@@ -58,6 +59,8 @@ export default function Game() {
   const [category, setCategory] = useState<BuildingCategory | "ALL">("ALL");
   const [panel, setPanel] = useState<"questions" | "tech" | "missions" | "leaderboard" | "menu" | "project" | null>(null);
   const atmos = useAtmosPrefs();
+  const [sound, setSound] = useState(false);
+  useEffect(() => () => setSoundEnabled(false), []);
   const [projectVersion, setProjectVersion] = useState(0);
   const [landmark, setLandmark] = useState<string | null>(null);
   useEffect(() => { api<{ asset: string }>("/play/project").then((p) => setLandmark(p.asset)).catch(() => {}); }, [projectVersion]);
@@ -369,6 +372,8 @@ export default function Game() {
               <Select value={atmos.dayNight} onChange={(e) => atmos.set({ dayNight: e.target.value as "auto" | "day" })} data-testid="daynight"><option value="auto">{t("dnAuto")}</option><option value="day">{t("dnDay")}</option></Select></div>
             <div className="space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("season")}</div>
               <Select value={atmos.season} onChange={(e) => atmos.set({ season: e.target.value as "auto" })} data-testid="season"><option value="auto">{t("seasonAuto")}</option><option value="summer">{t("seasonSummer")}</option><option value="autumn">{t("seasonAutumn")}</option><option value="winter">{t("seasonWinter")}</option></Select></div>
+            <div className="col-span-2 space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("soundsLabel")}</div>
+              <Select value={sound ? "on" : "off"} onChange={(e) => { const on = e.target.value === "on"; setSound(on); setSoundEnabled(on); }} data-testid="sounds"><option value="off">{t("soundsOff")}</option><option value="on">{t("soundsOn")}</option></Select></div>
           </div>
           <Button variant="secondary" className="w-full sm:hidden" onClick={() => setPanel("leaderboard")}><Trophy className="size-4" /> {t("leaderboard")}</Button>
           <ChangePasswordButton className="w-full" />

@@ -13,12 +13,16 @@ export interface WeatherState {
   windDir: number;
   /** 0 = day … 1 = night (written by Atmosphere) */
   night: number;
+  /** time of day 0..1 (0.66–0.76 dusk, 0.76–0.92 night, 0.92–1 dawn) */
+  phase: number;
+  /** Power outage event: street lamps go dark. */
+  outage: boolean;
   /** 0 … 1 lightning flash brightness */
   flash: number;
   time: number;
 }
 
-export const weather: WeatherState = { clouds: 0.3, precip: 0, wind: 0.4, windDir: 0.6, night: 0, flash: 0, time: 0 };
+export const weather: WeatherState = { clouds: 0.3, precip: 0, wind: 0.4, windDir: 0.6, night: 0, phase: 0.3, outage: false, flash: 0, time: 0 };
 
 /** Ten-minute weather cycle: clear spell, clouds gather, rain, clearing up. */
 const CYCLE = 600;

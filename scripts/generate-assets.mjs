@@ -667,7 +667,7 @@ G.yurt = (M, P, W, D) => {
   // carved wooden door
   M.add(wood, new THREE.BoxGeometry(0.5, 0.68, 0.06), -0.2, 0.48, -0.2 + 1.25, 0); M.add(pattern, new THREE.BoxGeometry(0.36, 0.06, 0.07), -0.2, 0.7, -0.2 + 1.26, 0);
   M.add(band, new THREE.BoxGeometry(0.58, 0.06, 0.07), -0.2, 0.84, -0.2 + 1.26, 0);
-  horse(M, 1.35, 0.9, -0.5); M.cyl(wood, 0.03, 0.03, 0.8, 1.15, 0.06, 1.45, 6);
+  M.marker("horse", 1.35, 0, 0.9); M.cyl(wood, 0.03, 0.03, 0.8, 1.15, 0.06, 1.45, 6);
   tree(M, P, -1.5, 1.4, 0.7, 1); person(M, 0.6, 1.5, 0.3, "#c1121f");
   M.cyl(P.dark, 0.12, 0.1, 0.18, 1.2, 0.06, -1.3, 10); // kazan
   M.marker("chimney", 1.2, 0.3, -1.3); M.marker("chimney", -0.2, 1.62, -0.2);
@@ -1073,12 +1073,66 @@ function truck() {
   wheels(M, P, [-0.34, 0.34], [-0.85, -0.5, 1.0], 0.17); carLights(M, 0.76, 1.29, -1.18, 0.35, 0.3);
   return M;
 }
+/** Light bar halves that flash in turn (game toggles materials "sirenA" / "sirenB"). */
+function lightBar(M, y, z, w = 0.42) {
+  const a = M.mat("sirenA", "#ff1744", { emissive: "#ff1744", emissiveIntensity: 0.3 }), b = M.mat("sirenB", "#2979ff", { emissive: "#2979ff", emissiveIntensity: 0.3 });
+  M.box(M.mat("trimDark", "#202326"), w + 0.04, 0.04, 0.12, 0, y, z); M.box(a, w / 2, 0.06, 0.1, -w / 4, y + 0.03, z); M.box(b, w / 2, 0.06, 0.1, w / 4, y + 0.03, z);
+}
+function fireTruck() {
+  const M = new Model(); const P = palette(M);
+  const red = M.mat("body", "#c1121f", { roughness: 0.35, metalness: 0.35 }), trimD = M.mat("trimDark", "#202326"), chrome = M.mat("chrome", "#d9dde1", { metalness: 0.9, roughness: 0.2 });
+  profile(M, red, [[0.7, 0.2], [1.35, 0.2], [1.37, 0.62], [1.25, 0.95], [0.7, 0.97]], 0.78, 0, 0.04);
+  M.box(P.glass, 0.72, 0.26, 0.02, 0, 0.66, 1.3); M.box(red, 0.8, 0.7, 2.0, 0, 0.22, -0.35);
+  for (const sd of [-1, 1]) { M.box(chrome, 0.01, 0.5, 1.8, sd * 0.405, 0.3, -0.35); for (let i = 0; i < 4; i++) M.box(trimD, 0.012, 0.45, 0.02, sd * 0.41, 0.33, -1.2 + i * 0.5); }
+  // ladder on the roof
+  for (const sd of [-0.18, 0.18]) M.box(chrome, 0.04, 0.04, 2.2, sd, 1.0, -0.2);
+  for (let i = 0; i < 10; i++) M.box(chrome, 0.36, 0.025, 0.025, 0, 1.0, -1.25 + i * 0.23);
+  M.box(M.mat("stripeW", "#ffffff"), 0.81, 0.06, 2.0, 0, 0.5, -0.35);
+  lightBar(M, 0.98, 1.05, 0.5);
+  wheels(M, P, [-0.34, 0.34], [-0.95, -0.55, 0.95], 0.17); carLights(M, 0.78, 1.39, -1.36, 0.36, 0.3); plates(M, P, 1.4, -1.37);
+  return M;
+}
+function ambulance() {
+  const M = new Model(); const P = palette(M);
+  const body = M.mat("body", "#f8f9fa", { roughness: 0.35, metalness: 0.2 }), red = M.mat("redStripe", "#e63946"), trimD = M.mat("trimDark", "#202326");
+  profile(M, body, [[-0.95, 0.14], [0.92, 0.14], [0.95, 0.42], [0.7, 0.8], [-0.95, 0.86]], 0.72);
+  profile(M, P.glass, [[0.92, 0.44], [0.7, 0.76], [0.5, 0.77], [0.5, 0.45]], 0.74, 0, 0.0);
+  for (const sd of [-1, 1]) { M.box(red, 0.006, 0.1, 1.6, sd * 0.365, 0.42, -0.1); M.box(red, 0.006, 0.24, 0.07, sd * 0.366, 0.6, -0.45); M.box(red, 0.006, 0.07, 0.24, sd * 0.366, 0.685, -0.45); }
+  M.box(trimD, 0.68, 0.09, 0.06, 0, 0.12, 0.96); M.box(trimD, 0.68, 0.09, 0.06, 0, 0.12, -0.96);
+  lightBar(M, 0.87, 0.45, 0.46);
+  wheels(M, P, [-0.32, 0.32], [-0.6, 0.6], 0.14); carLights(M, 0.72, 0.965, -0.965, 0.32, 0.36); plates(M, P, 0.97, -0.97);
+  return M;
+}
+function schoolBus() {
+  const M = new Model(); const P = palette(M);
+  const body = M.mat("body", "#ffb703", { roughness: 0.4, metalness: 0.2 }), black = M.mat("busBlack", "#1b1b1b"), trimD = M.mat("trimDark", "#202326");
+  profile(M, body, [[-1.3, 0.14], [1.0, 0.14], [1.02, 0.5], [1.45, 0.5], [1.48, 0.2], [1.48, 0.14], [1.48, 0.5], [1.0, 0.55], [0.98, 1.0], [-1.3, 1.0]], 0.78, 0, 0.05);
+  M.box(body, 0.72, 0.36, 0.5, 0, 0.14, 1.22);
+  for (const sd of [-1, 1]) { M.box(P.glass, 0.03, 0.28, 2.0, sd * 0.41, 0.6, -0.2); for (let i = 0; i < 6; i++) M.box(body, 0.035, 0.28, 0.05, sd * 0.415, 0.6, -1.15 + i * 0.38); for (const y of [0.32, 0.5]) M.box(black, 0.03, 0.04, 2.6, sd * 0.41, y, -0.15); }
+  M.box(P.glass, 0.7, 0.36, 0.02, 0, 0.58, 1.0); M.box(M.mat("signS", "#111", { emissive: "#ffd60a", emissiveIntensity: 0.6 }), 0.5, 0.08, 0.02, 0, 0.93, 1.0);
+  M.box(M.mat("stopSign", "#d62828"), 0.02, 0.18, 0.18, -0.43, 0.55, 0.6);
+  M.box(trimD, 0.74, 0.1, 0.06, 0, 0.13, 1.5); M.box(trimD, 0.74, 0.1, 0.06, 0, 0.13, -1.32);
+  wheels(M, P, [-0.35, 0.35], [-0.85, 1.05], 0.16); carLights(M, 0.72, 1.5, -1.33, 0.32, 0.3);
+  return M;
+}
+function sweeper() {
+  const M = new Model(); const P = palette(M);
+  const body = M.mat("body", "#f77f00", { roughness: 0.4, metalness: 0.2 }), trimD = M.mat("trimDark", "#202326");
+  profile(M, body, [[-0.75, 0.2], [0.55, 0.2], [0.57, 0.5], [0.45, 0.85], [-0.75, 0.88]], 0.66, 0, 0.04);
+  M.box(P.glass, 0.6, 0.28, 0.02, 0, 0.55, 0.52); M.box(M.mat("tank", "#e9ecef"), 0.62, 0.4, 0.6, 0, 0.6, -0.45);
+  const brush = M.mat("brush", "#f4d35e", { roughness: 1 });
+  for (const sd of [-1, 1]) { M.cyl(brush, 0.2, 0.2, 0.05, sd * 0.32, 0.03, 0.62, 14); M.box(trimD, 0.05, 0.25, 0.05, sd * 0.32, 0.08, 0.62); }
+  M.box(M.mat("beacon", "#ff9f1c", { emissive: "#ff9f1c", emissiveIntensity: 0.6 }), 0.12, 0.08, 0.12, 0, 0.9, 0.1);
+  wheels(M, P, [-0.3, 0.3], [-0.45, 0.35], 0.13); carLights(M, 0.66, 0.59, -0.79, 0.4, 0.35);
+  return M;
+}
 export const VEHICLES = [
   ["sedan_red", () => sedan("#c1121f")], ["sedan_blue", () => sedan("#1d4e89")], ["sedan_white", () => sedan("#f1f3f5")], ["sedan_black", () => sedan("#1b1b1e")], ["sedan_silver", () => sedan("#a9b1ba")],
   ["hatch_green", () => sedan("#2a9d8f", "hatch")], ["hatch_orange", () => sedan("#f77f00", "hatch")], ["hatch_sky", () => sedan("#8ecae6", "hatch")],
   ["suv_grey", () => sedan("#5c677d", "suv")], ["suv_maroon", () => sedan("#6a040f", "suv")], ["suv_olive", () => sedan("#606c38", "suv")],
   ["taxi", () => sedan("#ffc300", "taxi")], ["police", () => sedan("#f8f9fa", "police")],
   ["van_white", () => van("#f8f9fa")], ["pickup_blue", () => pickup("#3a6ea5")], ["bus", () => busDetailed()], ["truck", () => truck()],
+  ["fire_truck", () => fireTruck()], ["ambulance", () => ambulance()], ["school_bus", () => schoolBus()], ["sweeper", () => sweeper()],
 ];
 
 // ───────────────────────── Export ─────────────────────────

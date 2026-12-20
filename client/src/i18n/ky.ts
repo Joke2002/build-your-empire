@@ -517,4 +517,7 @@ export const ky: Dict = {
   "weatherLabel": "Аба ырайы",
   "weatherAuto": "Өзгөрүп турат (жамгыр, булут, шамал)",
   "weatherClear": "Дайыма ачык",
+  "soundsLabel": "Үндөр",
+  "soundsOff": "Өчүк",
+  "soundsOn": "Күйгүзүү (стадион, сирена, жамгыр, салют)",
 };

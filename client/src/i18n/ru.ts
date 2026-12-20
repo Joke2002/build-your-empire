@@ -517,4 +517,7 @@ export const ru: Dict = {
   "weatherLabel": "Погода",
   "weatherAuto": "Меняется (дождь, облака, ветер)",
   "weatherClear": "Всегда ясно",
+  "soundsLabel": "Звуки",
+  "soundsOff": "Выкл.",
+  "soundsOn": "Вкл. (стадион, сирена, дождь, салют)",
 };

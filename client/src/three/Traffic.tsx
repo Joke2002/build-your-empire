@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { TILE } from "@empire/shared";
 import { HALF } from "./grid";
 import { roadMasks, type RoadTile } from "./Roads";
+import { weather } from "./weather";
+import { soundSources } from "../audio/sound";
 
 // ───────────────────────── Road network & traffic lights ─────────────────────────
 // Directions: 0 = N (z−), 1 = E (x+), 2 = S (z+), 3 = W (x−). Traffic drives on the right.
@@ -193,9 +195,31 @@ function fleet(lite: boolean) {
   return { list, urls: list.map(([n]) => `/assets/vehicles/${n}.glb`), pool: list.flatMap(([, w], i) => Array<number>(w).fill(i)) };
 }
 
+/** Service vehicles that appear when the city has the matching building. */
+export const SPECIALS: Record<string, { emergency: boolean; morningOnly?: boolean }> = {
+  fire_truck: { emergency: true }, ambulance: { emergency: true }, school_bus: { emergency: false }, sweeper: { emergency: false, morningOnly: true },
+};
+const EMERGENCY_LIGHTS = new Set(["sirenA", "sirenB", "lightRed", "lightBlue"]);
+
+// Shared headlight beam (night only): a soft cone plus a light pool on the road.
+const beamMat = new THREE.MeshBasicMaterial({ color: "#fff1c4", transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+const poolTex = (() => {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas"); c.width = c.height = 64;
+  const g = c.getContext("2d")!; const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, "rgba(255,240,200,1)"); gr.addColorStop(1, "rgba(255,240,200,0)");
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+export const lightPoolMaterial = (color: string) => new THREE.MeshBasicMaterial({ map: poolTex, color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+const poolMat = lightPoolMaterial("#ffe9b0");
+const beamGeo = new THREE.ConeGeometry(0.5, 2.0, 16, 1, true).rotateX(-Math.PI / 2).translate(0, 0, 1.0);
+const poolGeo = new THREE.PlaneGeometry(1.5, 2.6).rotateX(-Math.PI / 2);
+
 interface Car {
   x: number; z: number; din: number; dout: number; s: number; v: number; vmax: number;
   model: number; halfLen: number; stuck: number; ghost: number;
+  emergency?: boolean; morningOnly?: boolean; hidden?: boolean;
   // per-frame scratch
   wx: number; wz: number; fx: number; fz: number;
 }
@@ -204,8 +228,13 @@ const LANE = 0.5;
 const ACCEL = 2.2, BRAKE = 7, COMFORT = 3.2;
 
 /** Cars that follow the roads, keep their distance and stop at red lights. */
-export function Traffic({ net, count, lite = false }: { net: Network; count: number; lite?: boolean }) {
-  const { list: models, urls, pool } = useMemo(() => fleet(lite), [lite]);
+export function Traffic({ net, count, lite = false, specials = [] }: { net: Network; count: number; lite?: boolean; specials?: string[] }) {
+  const specialKey = specials.join(",");
+  const { list: models, urls, pool } = useMemo(() => {
+    const f = fleet(lite);
+    const extra = specialKey ? specialKey.split(",") : [];
+    return { list: [...f.list, ...extra.map((n) => [n, 0] as [string, number])], urls: [...f.urls, ...extra.map((n) => `/assets/vehicles/${n}.glb`)], pool: f.pool };
+  }, [lite, specialKey]);
   const gltfs = useGLTF(urls);
   const halfLens = useMemo(() => gltfs.map((g) => {
     const b = new THREE.Box3().setFromObject(g.scene);
@@ -235,6 +264,17 @@ export function Traffic({ net, count, lite = false }: { net: Network; count: num
         wx: 0, wz: 0, fx: 0, fz: 1,
       });
     }
+    // one of each service vehicle the city has a building for
+    models.forEach(([name], model) => {
+      const sp = SPECIALS[name];
+      if (!sp) return;
+      const t = tiles[Math.floor(rnd() * tiles.length)];
+      const m = net.masks.get(key(t.x, t.z)) ?? 0;
+      const dirs = [0, 1, 2, 3].filter((d) => m & (1 << d));
+      if (!dirs.length) return;
+      const din = dirs[Math.floor(rnd() * dirs.length)];
+      out.push({ x: t.x, z: t.z, din, dout: chooseExit(net, t.x, t.z, din, rnd), s: rnd() * 0.6, v: 0, vmax: sp.emergency ? 3.0 : 1.9, model, halfLen: halfLens[model], stuck: 0, ghost: 0, wx: 0, wz: 0, fx: 0, fz: 1, emergency: sp.emergency, morningOnly: sp.morningOnly });
+    });
     return out;
   }, [net, count, halfLens, pool, models]);
 
@@ -242,15 +282,23 @@ export function Traffic({ net, count, lite = false }: { net: Network; count: num
   const instances = useMemo(() => cars.map((c) => {
     const obj = gltfs[c.model].scene.clone(true);
     let tail: THREE.MeshStandardMaterial | null = null;
+    const sirens: THREE.MeshStandardMaterial[] = [];
     obj.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (mat?.name === "glass") mat.userData.noGlow = true; // car windows don't light up like homes
       if (mat?.name === "taillight") { tail = mat.clone(); mesh.material = tail; }
+      if (EMERGENCY_LIGHTS.has(mat?.name) && c.emergency !== false) { const m2 = mat.clone(); m2.userData.half = /A|Red/.test(mat.name) ? 0 : 1; mesh.material = m2; sirens.push(m2); }
     });
-    return { obj, tail: tail as THREE.MeshStandardMaterial | null };
+    // headlight beams and the light they throw on the road (shown at night)
+    const beams = new THREE.Group();
+    for (const sx of [-0.2, 0.2]) { const b = new THREE.Mesh(beamGeo, beamMat); b.position.set(sx, 0.27, c.halfLen - 0.05); beams.add(b); }
+    const pool = new THREE.Mesh(poolGeo, poolMat); pool.position.set(0, 0.03, c.halfLen + 1.3); beams.add(pool);
+    obj.add(beams);
+    return { obj, tail: tail as THREE.MeshStandardMaterial | null, sirens, beams };
   }), [cars, gltfs]);
-  useEffect(() => () => instances.forEach((i) => i.tail?.dispose()), [instances]);
+  useEffect(() => () => instances.forEach((i) => { i.tail?.dispose(); i.sirens.forEach((m) => m.dispose()); }), [instances]);
 
   const rnd = useMemo(() => seeded(977), []);
   const p = useMemo(() => ({ x: 0, z: 0, tx: 0, tz: 1 }), []);
@@ -267,6 +315,13 @@ export function Traffic({ net, count, lite = false }: { net: Network; count: num
       const l = Math.hypot(p.tx, p.tz) || 1;
       c.fx = p.tx / l; c.fz = p.tz / l;
     }
+    // street sweepers work only early in the morning
+    const morning = weather.phase > 0.9 || weather.phase < 0.12;
+    for (const c of cars) if (c.morningOnly) c.hidden = !morning;
+    // headlights at night (and in heavy rain)
+    const lights = Math.max(weather.night, weather.precip * 0.6);
+    beamMat.opacity = lights * 0.12; poolMat.opacity = lights * 0.55;
+    soundSources.sirens.length = 0;
     // 2) speed: free road, car ahead, red light
     cars.forEach((c, i) => {
       const cv = curve(c.din, c.dout, LANE);
@@ -279,6 +334,7 @@ export function Traffic({ net, count, lite = false }: { net: Network; count: num
         for (let j = 0; j < cars.length; j++) {
           if (j === i) continue;
           const o = cars[j];
+          if (o.hidden || c.hidden) continue;
           const dx = o.wx - c.wx, dz = o.wz - c.wz;
           const along = dx * c.fx + dz * c.fz;
           if (along <= 0 || along > 4) continue;
@@ -295,7 +351,7 @@ export function Traffic({ net, count, lite = false }: { net: Network; count: num
       // traffic light at the junction we are about to enter
       const nx = c.x + DIRS[c.dout][0], nz = c.z + DIRS[c.dout][1];
       const offset = net.signals.get(key(nx, nz));
-      if (offset !== undefined && !net.signals.has(key(c.x, c.z))) {
+      if (offset !== undefined && !net.signals.has(key(c.x, c.z)) && !c.emergency) { // fire trucks & ambulances drive through
         const light = lightFor(c.dout % 2 === 0, t, offset);
         const toLine = (1 - c.s) * cv.len - c.halfLen - 0.08;
         const canStop = toLine > (c.v * c.v) / (2 * BRAKE) - 0.05;
@@ -308,7 +364,13 @@ export function Traffic({ net, count, lite = false }: { net: Network; count: num
       else c.v = Math.min(target, c.v + ACCEL * dt);
       // break up rare gridlocks (e.g. two cars nose to nose in a U-turn): let one creep through
       if (c.v < 0.03 && limitedByCar) { c.stuck += dt; if (c.stuck > 7) { c.ghost = 2.5; c.stuck = 0; } } else c.stuck = 0;
-      const tail = instances[i]?.tail;
+      const inst = instances[i];
+      if (inst?.sirens.length) {
+        const on = Math.floor(t * 4) % 2;
+        for (const m of inst.sirens) m.emissiveIntensity = m.userData.half === on ? 3.2 : 0.15;
+        if (c.emergency) soundSources.sirens.push(inst.obj.position);
+      }
+      const tail = inst?.tail;
       if (tail) tail.emissiveIntensity = c.v < before - 1e-4 || c.v < 0.05 ? 2.6 : 0.35;
       // 3) advance along the tile, hop to the next tile at the end
       c.s += (c.v * dt) / cv.len;
@@ -326,6 +388,8 @@ export function Traffic({ net, count, lite = false }: { net: Network; count: num
       const obj = instances[i]?.obj;
       if (!obj) return;
       obj.position.set(c.wx, 0.06, c.wz);
+      obj.visible = !c.hidden;
+      instances[i].beams.visible = Math.max(weather.night, weather.precip * 0.6) > 0.05;
       const target = Math.atan2(c.fx, c.fz);
       obj.rotation.y += Math.atan2(Math.sin(target - obj.rotation.y), Math.cos(target - obj.rotation.y)) * Math.min(1, dt * 14);
     });

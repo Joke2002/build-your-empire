@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { MapControls, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { MapControls as MapControlsImpl } from "three-stdlib";
@@ -10,6 +10,8 @@ import { Roads } from "./Roads";
 import { Pedestrians, Traffic, TrafficLights, useNetwork } from "./Traffic";
 import { Atmosphere } from "./Atmosphere";
 import { Life } from "./Life";
+import { weather } from "./weather";
+import { soundSources, updateSound } from "../audio/sound";
 import type { DayNight, Season } from "../store/catalog";
 
 export type CityMode =
@@ -303,6 +305,16 @@ export function CityScene(props: CitySceneProps) {
   const high = quality === "high";
   const hiddenId = mode.kind === "move" ? mode.buildingId : null;
   const net = useNetwork(roadTiles);
+  // service vehicles appear when the city has the building they come from
+  const specials = useMemo(() => {
+    const has = (...ids: string[]) => city.buildings.some((b) => ids.includes(b.definitionId));
+    const out: string[] = [];
+    if (has("fire_station")) out.push("fire_truck");
+    if (has("hospital", "clinic")) out.push("ambulance");
+    if (has("elementary_school", "high_school")) out.push("school_bus");
+    if (roadTiles.length >= 6) out.push("sweeper");
+    return out;
+  }, [city.buildings, roadTiles.length]);
 
   return (
     <Canvas
@@ -339,12 +351,24 @@ export function CityScene(props: CitySceneProps) {
       <TrafficLights net={net} />
       <Pedestrians net={net} count={high ? 40 : 16} />
       <Suspense fallback={null}>
-        <Traffic net={net} count={high ? 26 : 10} lite={!high} />
+        <Traffic net={net} count={high ? 26 : 10} lite={!high} specials={specials} />
       </Suspense>
       {props.landmark && <Suspense fallback={null}><Landmark url={props.landmark} /></Suspense>}
       <Interaction {...props} controls={controls} />
+      <SoundDriver />
     </Canvas>
   );
+}
+
+/** Feeds the camera position, rain and daylight to the sound engine. */
+function SoundDriver() {
+  useFrame(({ camera, clock }) => {
+    soundSources.listener.copy(camera.position).setY(0);
+    soundSources.rain = weather.precip;
+    soundSources.day = 1 - weather.night;
+    updateSound(clock.elapsedTime);
+  });
+  return null;
 }
 
 /** The group's shared monument, north of the city across a small plaza. */

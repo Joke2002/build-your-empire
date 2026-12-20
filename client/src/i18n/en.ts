@@ -528,6 +528,9 @@ export const en = {
   "weatherLabel": "Weather",
   "weatherAuto": "Changes (rain, clouds, wind)",
   "weatherClear": "Always clear",
+  "soundsLabel": "Sounds",
+  "soundsOff": "Off",
+  "soundsOn": "On (stadium, sirens, rain, fireworks)",
 } as const;
 
 export type Dict = Record<keyof typeof en, string>;
