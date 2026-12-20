@@ -366,12 +366,11 @@ export function CityScene(props: CitySceneProps) {
 function DevCamera({ controls }: { controls: React.MutableRefObject<MapControlsImpl | null> }) {
   const { camera } = useThree();
   useEffect(() => {
+    const go = (x: number, z: number, h = 14) => { if (!controls.current) return; controls.current.target.set(x, 0, z); camera.position.set(x + h * 0.4, h, z + h * 0.8); controls.current.update(); };
     const q = new URLSearchParams(location.search).get("cam");
-    if (!q || !controls.current) return;
-    const [x, z, h = 14] = q.split(",").map(Number);
-    controls.current.target.set(x, 0, z);
-    camera.position.set(x + h * 0.4, h, z + h * 0.8);
-    controls.current.update();
+    if (q) { const [x, z, h] = q.split(",").map(Number); go(x, z, h); }
+    if (!import.meta.env.DEV) return;
+    (window as unknown as { __bye: unknown }).__bye = { sound: soundSources, go };
   }, [camera, controls]);
   return null;
 }
@@ -379,11 +378,13 @@ function DevCamera({ controls }: { controls: React.MutableRefObject<MapControlsI
 /** Feeds the camera position, rain and daylight to the sound engine. */
 function SoundDriver() {
   useFrame(({ camera, clock }) => {
-    soundSources.listener.copy(camera.position).setY(0);
+    soundSources.listener.copy(camera.position);
     soundSources.rain = weather.precip;
     soundSources.day = 1 - weather.night;
+    soundSources.flash = weather.flash;
     updateSound(clock.elapsedTime);
-    soundSources.sirens.length = 0; // everyone pushes their sirens again next frame
+    // moving sources are pushed again by the scene every frame
+    soundSources.sirens.length = 0; soundSources.cars.length = 0; soundSources.music = null;
   });
   return null;
 }

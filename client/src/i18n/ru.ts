@@ -519,7 +519,7 @@ export const ru: Dict = {
   "weatherClear": "Всегда ясно",
   "soundsLabel": "Звуки",
   "soundsOff": "Выкл.",
-  "soundsOn": "Вкл. (стадион, сирена, дождь, салют)",
+  "soundsOn": "Вкл. (машины, дети, дождь, гром, сирены, музыка)",
   "dropBroken": "Убрать {n} вопр. с ошибками",
   "titleAuto": "Заполнится из текста",
   "testSettings": "Группы и настройки",
@@ -676,4 +676,6 @@ export const ru: Dict = {
   "errLogin.TOO_LONG": "Логин не длиннее 60 символов",
   "errLogin.BAD_CHARS": "В логине только буквы, цифры и _ . - @ + (без пробелов)",
   "errPasswordShort": "Пароль — минимум 6 символов",
+  "soundsMute": "Выключить звук",
+  "soundsUnmute": "Включить звук",
 };

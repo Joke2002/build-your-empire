@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen, Building2, Check, ChevronDown, Coins, Construction, Cpu, FlaskConical, Landmark, LogOut, Menu as MenuIcon, Package, RotateCw,
-  Settings, Smile, Sparkles, Target, Trees, Trophy, Users, X,
+  Settings, Smile, Sparkles, Target, Trees, Trophy, Users, Volume2, VolumeX, X,
 } from "lucide-react";
 import {
   BUILDING_CATEGORIES, DECORATION_IDS, EV, ROAD_IDS, cityHappiness, demolishRefund, type AnswerResult, type BuildingCategory, type BuildingDefinitionDTO,
@@ -21,7 +21,7 @@ import { api, ApiError } from "../../lib/api";
 import { QueuedOffline, flushQueue, queuedCount, sendAnswer } from "../../lib/offline";
 import { getSocket } from "../../lib/socket";
 import { useAuth } from "../../store/auth";
-import { setSoundEnabled } from "../../audio/sound";
+import { setSoundEnabled, soundPref } from "../../audio/sound";
 import { currentSeason, useAtmosPrefs, useCatalog, useQuality } from "../../store/catalog";
 import { CityScene, type CityMode } from "../../three/CityScene";
 import { LeaderboardTable, LB_CATEGORIES } from "../teacher/Insights";
@@ -75,7 +75,16 @@ export default function Game() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const atmos = useAtmosPrefs();
-  const [sound, setSound] = useState(false);
+  // City sounds: on by default; browsers only allow audio after the first tap/click.
+  const [sound, setSoundState] = useState(() => soundPref.get());
+  const setSound = (on: boolean) => { setSoundState(on); soundPref.set(on); setSoundEnabled(on); };
+  useEffect(() => {
+    if (!sound) return;
+    const start = () => setSoundEnabled(true);
+    window.addEventListener("pointerdown", start, { once: true });
+    window.addEventListener("keydown", start, { once: true });
+    return () => { window.removeEventListener("pointerdown", start); window.removeEventListener("keydown", start); };
+  }, [sound]);
   useEffect(() => () => setSoundEnabled(false), []);
   const [projectVersion, setProjectVersion] = useState(0);
   const [landmark, setLandmark] = useState<string | null>(null);
@@ -254,6 +263,7 @@ export default function Game() {
           <HudBtn icon={<Landmark />} label={t("projectTitle")} onClick={() => setPanel("project")} />
           <HudBtn icon={<Users />} label={t("myClassTitle")} onClick={() => setPanel("social")} />
           <HudBtn icon={<Trophy />} label={t("leaderboard")} onClick={() => setPanel("leaderboard")} className="hidden sm:flex" />
+          <HudBtn icon={sound ? <Volume2 /> : <VolumeX />} label={sound ? t("soundsMute") : t("soundsUnmute")} onClick={() => setSound(!sound)} />
           <HudBtn icon={<MenuIcon />} label={t("menu")} onClick={() => setPanel("menu")} />
         </div>
       </header>
@@ -420,7 +430,7 @@ export default function Game() {
             <div className="space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("season")}</div>
               <Select value={atmos.season} onChange={(e) => atmos.set({ season: e.target.value as "auto" })} data-testid="season"><option value="auto">{t("seasonAuto")}</option><option value="summer">{t("seasonSummer")}</option><option value="autumn">{t("seasonAutumn")}</option><option value="winter">{t("seasonWinter")}</option></Select></div>
             <div className="col-span-2 space-y-1.5"><div className="text-xs uppercase tracking-wide text-slate-400">{t("soundsLabel")}</div>
-              <Select value={sound ? "on" : "off"} onChange={(e) => { const on = e.target.value === "on"; setSound(on); setSoundEnabled(on); }} data-testid="sounds"><option value="off">{t("soundsOff")}</option><option value="on">{t("soundsOn")}</option></Select></div>
+              <Select value={sound ? "on" : "off"} onChange={(e) => setSound(e.target.value === "on")} data-testid="sounds"><option value="off">{t("soundsOff")}</option><option value="on">{t("soundsOn")}</option></Select></div>
           </div>
           <Button variant="secondary" className="w-full sm:hidden" onClick={() => setPanel("leaderboard")}><Trophy className="size-4" /> {t("leaderboard")}</Button>
           <ChangePasswordButton className="w-full" />

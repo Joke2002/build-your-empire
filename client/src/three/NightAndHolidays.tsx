@@ -7,6 +7,7 @@ import { roadMasks } from "./Roads";
 import { lightPoolMaterial } from "./Traffic";
 import { weather } from "./weather";
 import { popSound } from "../audio/sound";
+import { AyazAta, KarKyz } from "./NewYear";
 
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const;
 
@@ -187,6 +188,8 @@ export function Festive({ high }: { high: boolean }) {
           ))}
           <mesh position={[0, 6.4, 0]}><octahedronGeometry args={[0.45]} /><meshStandardMaterial ref={star} color="#ffd60a" emissive="#ffb703" emissiveIntensity={1} /></mesh>
           <instancedMesh ref={ornaments} args={[undefined, undefined, 24]}><sphereGeometry args={[0.16, 10, 8]} /><meshBasicMaterial toneMapped={false} /></instancedMesh>
+          <AyazAta position={[2.6, 0, 1.2]} rotation={-0.5} scale={1.4} wave />
+          <KarKyz position={[-2.5, 0, 1.3]} rotation={0.5} scale={1.3} />
           {[[-1.2, 0.8], [1.1, 1.0], [0.2, 1.5]].map(([x, z], i) => (
             <mesh key={i} position={[x, 0.25, z]}><boxGeometry args={[0.5, 0.5, 0.5]} /><meshStandardMaterial color={["#e63946", "#457b9d", "#ffb703"][i]} /></mesh>
           ))}

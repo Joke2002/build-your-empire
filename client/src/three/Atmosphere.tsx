@@ -34,6 +34,42 @@ const SEASON_COLORS: Record<Season, Record<string, string | null>> = {
  * Sky, sun/moon, fog and night lighting. At night windows, lamps and signs glow brighter
  * (their emissive strength is raised); in winter it snows and foliage turns white.
  */
+/** Shared uniform: how lit the office windows are (0 by day → 1 at night). */
+const officeNight = { value: 0 };
+/**
+ * Glass curtain walls of offices and towers get a pattern of lit windows at night: a grid of
+ * floors × bays from the world position, each window on or off by a hash (no textures needed).
+ */
+function patchCurtain(m: THREE.MeshStandardMaterial) {
+  if (m.userData.curtainPatched) return;
+  m.userData.curtainPatched = true;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uOfficeNight = officeNight;
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vCurtainPos;\nvarying vec3 vCurtainN;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        vec4 cw = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          cw = instanceMatrix * cw;
+        #endif
+        vCurtainPos = (modelMatrix * cw).xyz;
+        vCurtainN = normalize(mat3(modelMatrix) * objectNormal);`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vCurtainPos;\nvarying vec3 vCurtainN;\nuniform float uOfficeNight;\nfloat cHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }")
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        if (uOfficeNight > 0.01 && abs(vCurtainN.y) < 0.5) {
+          float along = abs(vCurtainN.x) > abs(vCurtainN.z) ? vCurtainPos.z : vCurtainPos.x;
+          vec2 cell = vec2(floor(along / 0.42), floor(vCurtainPos.y / 0.62));
+          vec2 f = vec2(fract(along / 0.42), fract(vCurtainPos.y / 0.62));
+          float win = step(0.12, f.x) * step(f.x, 0.88) * step(0.18, f.y) * step(f.y, 0.82);
+          float on = step(0.42, cHash(cell + floor(vCurtainPos.xz * 0.05) * 17.0));
+          vec3 warm = mix(vec3(1.0, 0.78, 0.45), vec3(0.75, 0.88, 1.0), step(0.8, cHash(cell * 1.7)));
+          totalEmissiveRadiance += warm * win * on * uOfficeNight * 1.1;
+        }`);
+  };
+  m.needsUpdate = true;
+}
+
 export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm = false, outage = false }: { high: boolean; dayNight: DayNight; season: Season; weatherMode?: "auto" | "clear"; storm?: boolean; outage?: boolean }) {
   const { scene } = useThree();
   const sun = useRef<THREE.DirectionalLight>(null);
@@ -105,6 +141,7 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
         const m = mesh.material as THREE.MeshStandardMaterial;
         // dark window glass of buildings lights up at night (vehicles are marked noGlow)
         if (m && !Array.isArray(m) && m.name === "glass" && !m.userData.noGlow && m.emissive) { panes.push(m); return; }
+        if (m && !Array.isArray(m) && m.name === "curtain") patchCurtain(m);
         if (!m || Array.isArray(m) || !m.emissive || SKIP_EMISSIVE.has(m.name)) return;
         if (m.userData.baseEI === undefined) { if (m.emissiveIntensity <= 0 || m.emissive.getHex() === 0) return; m.userData.baseEI = m.emissiveIntensity; }
         list.push(m);
@@ -118,6 +155,7 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
     // at night (and in heavy gloom) the remaining windows glow warm too; off by day
     const pane = outage ? 0 : Math.max(n, gloom * 0.4) * 0.55;
     for (const m of windows.current) { m.emissive.set(WINDOW_GLOW); m.emissiveIntensity = pane; }
+    officeNight.value = outage ? 0 : Math.min(1, Math.max(n * 1.3, (gloom - 0.35) * 1.5, 0));
   });
 
   return (

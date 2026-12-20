@@ -150,6 +150,12 @@ function parapet(M, mat, w, d, y, t = 0.12, h = 0.25) {
   M.box(mat, w, h, t, 0, y, d / 2 - t / 2); M.box(mat, w, h, t, 0, y, -d / 2 + t / 2);
   M.box(mat, t, h, d, w / 2 - t / 2, y, 0); M.box(mat, t, h, d, -w / 2 + t / 2, y, 0);
 }
+/** Thin glowing strip around a roof edge (shines at night: emissive materials are boosted after dusk). */
+function neon(M, color, w, d, y, t = 0.06, cx = 0, cz = 0) {
+  const n = M.mat("neon_" + color, color, { emissive: color, emissiveIntensity: 0.55, roughness: 0.4 });
+  M.box(n, w + 0.02, t, t, cx, y, cz + d / 2 + 0.01); M.box(n, w + 0.02, t, t, cx, y, cz - d / 2 - 0.01);
+  M.box(n, t, t, d + 0.02, cx + w / 2 + 0.01, y, cz); M.box(n, t, t, d + 0.02, cx - w / 2 - 0.01, y, cz);
+}
 function rooftopUnits(M, P, w, d, y) {
   M.box(P.metal, 0.6, 0.35, 0.5, -w * 0.2, y, -d * 0.15);
   M.box(P.metal, 0.4, 0.3, 0.4, w * 0.22, y, d * 0.18);
@@ -259,6 +265,9 @@ G.tower = (M, P, W, D, o) => {
   for (let i = -2; i <= 2; i++) for (const s of [1, -1]) { M.box(frame, 0.05, h, 0.05, (i * w) / 4.4, 0.96, (s * d) / 2); M.box(frame, 0.05, h, 0.05, (s * w) / 2, 0.96, (i * d) / 4.4); }
   // setback crown + sky garden
   M.box(frame, w * 0.7, 0.6, d * 0.7, 0, 0.96 + h, 0);
+  neon(M, o.spire ? "#f72585" : "#4cc9f0", w + 0.05, d + 0.05, 0.96 + h - 0.05);
+  neon(M, "#4cc9f0", w * 0.7, d * 0.7, 0.96 + h + 0.6);
+  if (o.spire) M.marker("flag", -w * 0.28, 0.96 + h + 0.6, d * 0.28);
   for (let i = 0; i < 4; i++) M.ico(P.leaf, 0.18, -w * 0.4 + i * 0.25, 0.96 + h + 0.12, d * 0.42, 0);
   if (o.spire) M.cyl(P.metal, 0.02, 0.09, 2.2, 0, 1.56 + h, 0, 8);
   else M.box(P.metal, 0.5, 0.4, 0.5, 0, 1.56 + h, 0);
@@ -322,6 +331,9 @@ G.office = (M, P, W, D, o) => {
   for (let i = 0; i <= cols; i++) for (const s of [1, -1]) M.box(frame, 0.05, h, 0.05, -w / 2 + (i * w) / cols, 0.96, (s * d) / 2);
   parapet(M, frame, w, d, 0.96 + h, 0.1, 0.2); rooftopUnits(M, P, w, d, 0.96 + h);
   M.box(frame, 1.0, 0.08, 0.6, 0, 0.9, d / 2 + 0.3);
+  neon(M, o.floors >= 7 ? "#4cc9f0" : "#90e0ef", w + 0.1, d + 0.1, 0.96 + h + 0.2);
+  neon(M, "#ffd166", w + 0.12, d + 0.12, 0.92, 0.05);
+  if (o.floors >= 7) M.marker("flag", w * 0.3, 0.96 + h + 0.2, -d * 0.3);
 };
 
 G.institute = (M, P, W, D, o) => {
@@ -358,6 +370,60 @@ G.mall = (M, P, W, D) => {
   for (let i = 0; i < 4; i++) M.box(M.mat("banner" + i, ["#e76f51", "#2a9d8f", "#e9c46a", "#8338ec"][i]), 0.6, 0.35, 0.05, -1.9 + i * 1.25 + (i > 1 ? 0.6 : -0.6) * 0, 1.0, 0.84);
   M.box(P.asphalt, 5.6, 0.02, 1.4, 0, 0.06, 2.25); for (let i = -3; i <= 3; i++) M.box(P.white, 0.04, 0.025, 1.0, i * 0.75, 0.07, 2.25);
   rooftopUnits(M, P, 5, 3.4, 1.86);
+  neon(M, "#ff4d6d", 5.04, 3.44, 1.86, 0.06, 0, -0.9);
+  neon(M, "#ffd166", 5.04, 3.44, 1.58, 0.05, 0, -0.9);
+  const sign = M.mat("mallSign", "#ffffff", { emissive: "#ffe8a3", emissiveIntensity: 0.6 });
+  M.box(sign, 2.2, 0.35, 0.05, 0, 1.25, 0.86);
+  M.marker("flag", -2.0, 1.86, -2.2);
+};
+
+/** Bronze monument to a hero on a granite pedestal in a small square. */
+G.monument = (M, P, W, D, o) => {
+  lot(M, P, W, D);
+  const granite = M.mat("granite", "#6b6f76", { roughness: 0.5 }), stone = M.mat("stone", "#d9d3c7"), bronze = M.mat("bronze", "#8c6239", { roughness: 0.35, metalness: 0.8 });
+  const plaque = M.mat("plaque", "#c9a227", { metalness: 0.7, roughness: 0.3 });
+  M.cyl(stone, W * 0.42, W * 0.44, 0.1, 0, 0.06, 0, 32);
+  flowers(M, -W * 0.3, D * 0.3, 8, 0.25); flowers(M, W * 0.3, D * 0.3, 8, 0.25); flowers(M, -W * 0.3, -D * 0.3, 6, 0.2); flowers(M, W * 0.3, -D * 0.3, 6, 0.2);
+  const spot = M.mat("spotlight", "#fff3c4", { emissive: "#ffe8a3", emissiveIntensity: 0.4 });
+  for (const [x, z] of [[-0.75, 0.75], [0.75, 0.75]]) M.box(spot, 0.12, 0.08, 0.12, x, 0.16, z);
+  const ped = o.hero === "manas" ? 1.5 : 1.2;
+  M.box(granite, 1.0, ped, 1.0, 0, 0.16, 0); M.box(stone, 1.2, 0.12, 1.2, 0, 0.16 + ped, 0); M.box(stone, 1.25, 0.14, 1.25, 0, 0.12, 0);
+  M.box(plaque, 0.55, 0.22, 0.03, 0, 0.16 + ped * 0.55, 0.51);
+  const y = 0.28 + ped;
+  if (o.hero === "manas") {
+    // hero on a rearing horse, spear raised
+    M.add(bronze, new THREE.BoxGeometry(0.34, 0.34, 0.85), 0, y + 0.55, 0, 0, -0.35);
+    for (const [a, b, rx] of [[-0.11, 0.3, -0.9], [0.11, 0.3, -0.5]]) M.add(bronze, new THREE.BoxGeometry(0.08, 0.42, 0.08), a, y + 0.62, b + 0.1, 0, rx);
+    for (const [a, b] of [[-0.11, -0.3], [0.11, -0.3]]) M.box(bronze, 0.08, 0.45, 0.08, a, y, b);
+    M.add(bronze, new THREE.BoxGeometry(0.16, 0.42, 0.18), 0, y + 0.95, 0.42, 0, -0.9); M.add(bronze, new THREE.BoxGeometry(0.15, 0.15, 0.32), 0, y + 1.15, 0.58, 0, -0.5);
+    M.add(bronze, new THREE.BoxGeometry(0.05, 0.4, 0.05), 0, y + 0.55, -0.48, 0, 0.6); // tail
+    M.box(bronze, 0.3, 0.48, 0.22, 0, y + 0.82, -0.05); M.sphere(bronze, 0.11, 0, y + 1.42, -0.05, 12);
+    M.add(bronze, new THREE.ConeGeometry(0.12, 0.2, 10), 0, y + 1.58, -0.05); // helmet
+    M.add(bronze, new THREE.BoxGeometry(0.42, 0.04, 0.3), 0, y + 1.15, -0.2, 0, 0.3); // cloak
+    M.add(bronze, new THREE.CylinderGeometry(0.018, 0.018, 1.5, 6), 0.22, y + 1.55, 0.15, 0, -0.35); // spear
+    M.add(bronze, new THREE.ConeGeometry(0.04, 0.16, 6), 0.22, y + 2.27, 0.42, 0, -0.35);
+  } else if (o.hero === "barsbek") {
+    // standing warrior with a sword and a round shield
+    for (const k of [-1, 1]) M.box(bronze, 0.12, 0.55, 0.14, k * 0.09, y, 0);
+    M.add(bronze, new THREE.CylinderGeometry(0.2, 0.26, 0.6, 10), 0, y + 0.85, 0);
+    M.box(bronze, 0.42, 0.14, 0.24, 0, y + 1.1, 0); M.sphere(bronze, 0.12, 0, y + 1.38, 0, 12);
+    M.add(bronze, new THREE.ConeGeometry(0.13, 0.24, 10), 0, y + 1.56, 0);
+    M.add(bronze, new THREE.BoxGeometry(0.08, 0.5, 0.08), 0.26, y + 1.15, 0.12, 0, -1.1); // raised arm
+    M.add(bronze, new THREE.BoxGeometry(0.04, 0.85, 0.07), 0.28, y + 1.5, 0.55, 0, -1.1); // sword
+    M.add(bronze, new THREE.CylinderGeometry(0.24, 0.24, 0.05, 16), -0.3, y + 0.9, 0.08, 0, 0, Math.PI / 2); // shield
+    M.add(bronze, new THREE.BoxGeometry(0.5, 0.05, 0.3), 0, y + 1.05, -0.18, 0, 0.5); // cape
+  } else {
+    // Kurmanjan Datka: long dress and the tall elechek headdress
+    M.add(bronze, new THREE.CylinderGeometry(0.16, 0.34, 0.95, 14), 0, y + 0.48, 0);
+    M.add(bronze, new THREE.CylinderGeometry(0.15, 0.17, 0.35, 12), 0, y + 1.12, 0);
+    M.sphere(bronze, 0.11, 0, y + 1.4, 0, 12);
+    M.add(bronze, new THREE.CylinderGeometry(0.14, 0.12, 0.3, 14), 0, y + 1.6, 0); // elechek
+    M.add(bronze, new THREE.BoxGeometry(0.06, 0.4, 0.06), 0.2, y + 1.15, 0.12, 0, -0.6, -0.3); // hand forward
+    M.add(bronze, new THREE.BoxGeometry(0.06, 0.42, 0.06), -0.2, y + 1.0, 0, 0, 0, 0.2);
+    M.add(bronze, new THREE.BoxGeometry(0.46, 0.7, 0.04), 0, y + 1.0, -0.17, 0, 0.15); // shawl
+  }
+  for (const [x, z] of [[-W * 0.42, -D * 0.1], [W * 0.42, -D * 0.1]]) lamp(M, P, x, z);
+  bench(M, P, 0, -D * 0.38, 0);
 };
 
 G.bank = (M, P, W, D) => {

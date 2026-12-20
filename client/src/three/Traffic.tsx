@@ -388,6 +388,7 @@ export function Traffic({ net, count, lite = false, specials = [] }: { net: Netw
       if (!obj) return;
       obj.position.set(c.wx, 0.06, c.wz);
       obj.visible = !c.hidden;
+      if (!c.hidden && soundSources.cars.length < 40) soundSources.cars.push(obj.position);
       instances[i].beams.visible = Math.max(weather.night, weather.precip * 0.6) > 0.05;
       const target = Math.atan2(c.fx, c.fz);
       obj.rotation.y += Math.atan2(Math.sin(target - obj.rotation.y), Math.cos(target - obj.rotation.y)) * Math.min(1, dt * 14);

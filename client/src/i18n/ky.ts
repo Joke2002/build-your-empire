@@ -519,7 +519,7 @@ export const ky: Dict = {
   "weatherClear": "Дайыма ачык",
   "soundsLabel": "Үндөр",
   "soundsOff": "Өчүк",
-  "soundsOn": "Күйгүзүү (стадион, сирена, жамгыр, салют)",
+  "soundsOn": "Күйүк (машиналар, балдар, жамгыр, чагылган, сирена, музыка)",
   "dropBroken": "Катасы бар {n} суроону алып салуу",
   "titleAuto": "Тексттен өзү коюлат",
   "testSettings": "Группалар жана жөндөөлөр",
@@ -676,4 +676,6 @@ export const ky: Dict = {
   "errLogin.TOO_LONG": "Логин 60 белгиден ашпашы керек",
   "errLogin.BAD_CHARS": "Логинде тамга, сан жана _ . - @ + гана болот (боштуксуз)",
   "errPasswordShort": "Сырсөз кеминде 6 белги болушу керек",
+  "soundsMute": "Үндү өчүрүү",
+  "soundsUnmute": "Үндү күйгүзүү",
 };

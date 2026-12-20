@@ -530,7 +530,7 @@ export const en = {
   "weatherClear": "Always clear",
   "soundsLabel": "Sounds",
   "soundsOff": "Off",
-  "soundsOn": "On (stadium, sirens, rain, fireworks)",
+  "soundsOn": "On (traffic, children, rain, thunder, sirens, music)",
   "dropBroken": "Remove {n} broken",
   "titleAuto": "Filled in from the text",
   "testSettings": "Groups and settings",
@@ -687,6 +687,8 @@ export const en = {
   "errLogin.TOO_LONG": "The login must be at most 60 characters",
   "errLogin.BAD_CHARS": "Login: letters, digits and _ . - @ + only (no spaces)",
   "errPasswordShort": "Password must be at least 6 characters",
+  "soundsMute": "Mute",
+  "soundsUnmute": "Unmute",
 } as const;
 
 export type Dict = Record<keyof typeof en, string>;
