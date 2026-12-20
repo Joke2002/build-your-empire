@@ -416,9 +416,8 @@ G.hospital = (M, P, W, D) => {
   M.box(P.glass, 1.6, 0.9, 0.05, -1.1, 0.1, 1.62); M.box(wall, 2.2, 0.08, 0.9, -1.1, 1.0, 1.9);
   // helipad
   M.cyl(P.dark, 0.8, 0.8, 0.06, 0.8, 2.66, -1.3, 24); M.box(P.white, 0.08, 0.02, 0.6, 0.6, 2.72, -1.3); M.box(P.white, 0.08, 0.02, 0.6, 1.0, 2.72, -1.3); M.box(P.white, 0.4, 0.02, 0.08, 0.8, 2.72, -1.3);
-  // ambulance
-  M.box(P.white, 0.9, 0.5, 0.45, 1.3, 0.12, 1.3); M.box(red, 0.92, 0.08, 0.47, 1.3, 0.35, 1.3); M.box(P.glass, 0.05, 0.2, 0.4, 1.76, 0.38, 1.3);
-  for (const wx of [1.0, 1.6]) for (const wz of [1.07, 1.53]) M.cyl(P.dark, 0.09, 0.09, 0.06, wx, 0.15, wz, 10, Math.PI / 2);
+  // ambulance bay: the real ambulance is animated by the game (marker)
+  M.box(P.asphalt, 0.9, 0.02, 1.8, 1.3, 0.06, 1.9); M.marker("depot_ambulance", 1.3, 0.06, 1.7);
   tree(M, P, 1.9, 0.1, 0.6);
 };
 
@@ -431,8 +430,9 @@ G.civic = (M, P, W, D, o) => {
   else door(M, P, 0, 0.22, 0, "#1d3557");
   M.box(accent, 0.5, 0.5, 0.5, 1.0, 1.7, -1.2); M.cyl(P.metal, 0.015, 0.015, 0.8, -1.2, 1.7, -1.4, 6);
   M.box(P.asphalt, 3.0, 0.02, 1.4, 0, 0.06, 1.0);
-  if (o.garage) { M.box(M.mat("truck", "#c8322b"), 1.2, 0.55, 0.5, 0.6, 0.15, 1.1); M.box(P.metal, 1.0, 0.06, 0.08, 0.5, 0.72, 1.1); }
-  else { M.box(P.white, 0.8, 0.35, 0.4, 0.8, 0.15, 1.1); M.box(accent, 0.82, 0.1, 0.42, 0.8, 0.3, 1.1); M.box(M.mat("siren", "#4d7cff", { emissive: "#4d7cff" }), 0.2, 0.06, 0.15, 0.8, 0.5, 1.1); }
+  // the real fire truck / police car is animated by the game (marker)
+  if (o.garage) M.marker("depot_fire", 0.6, 0.06, 0.95);
+  else M.marker("depot_police", 0.8, 0.06, 1.0);
 };
 
 G.cityhall = (M, P, W, D) => {
@@ -841,11 +841,7 @@ G.clinic = (M, P, W, D) => {
   facadeWindows(M, P, { w: 3.0, d: 2.0, z: -0.6, y0: 0.06, floors: 2, fh: 0.95, spacing: 0.8, ww: 0.5, wh: 0.5, seed: 81 });
   M.box(P.glass, 0.9, 0.8, 0.05, 0, 0.06, 0.42); M.box(blue, 1.4, 0.06, 0.8, 0, 0.95, 0.75);
   M.box(red, 0.5, 0.14, 0.06, 0, 1.55, 0.44); M.box(red, 0.14, 0.5, 0.06, 0, 1.37, 0.44);
-  // ambulance
-  const amb = M.mat("amb", "#ffffff", { roughness: 0.4 });
-  M.box(amb, 0.62, 0.55, 1.4, 1.1, 0.1, 1.25); M.box(P.glass, 0.58, 0.2, 0.05, 1.1, 0.42, 1.96); M.box(red, 0.64, 0.08, 1.2, 1.1, 0.4, 1.2);
-  M.box(M.mat("siren", "#4361ee", { emissive: "#4361ee", emissiveIntensity: 1 }), 0.3, 0.06, 0.12, 1.1, 0.65, 1.7);
-  for (const a of [-0.3, 0.3]) for (const b of [-0.45, 0.45]) M.cyl(P.dark, 0.12, 0.12, 0.08, 1.1 + a, 0.12, 1.25 + b, 12, 0, Math.PI / 2);
+  M.marker("depot_ambulance", 1.1, 0.06, 1.25); // animated ambulance
   bench(M, P, -1.1, 1.2, 0); tree(M, P, -1.6, 1.6, 0.6);
 };
 

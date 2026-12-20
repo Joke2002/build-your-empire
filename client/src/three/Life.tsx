@@ -9,11 +9,12 @@ import { soundSources } from "../audio/sound";
 import { Animals } from "./Animals";
 import { Festive, StreetLights } from "./NightAndHolidays";
 import { Construction, Mountains } from "./Scenery";
+import { Depots } from "./Depots";
 
 // Buildings whose models contain animated markers (chimneys, fountain jets).
-const MARKER_DEFS = ["fountain", "power_plant", "small_factory", "manufacturing_plant", "industrial_complex", "electronics_factory", "robotics_factory", "robotics_laboratory", "cozy_cottage", "yurt"];
-type MarkerKind = "smoke" | "steam" | "chimney" | "jet" | "horse";
-export interface Emitter { kind: MarkerKind; pos: THREE.Vector3; seed: number; yaw?: number }
+const MARKER_DEFS = ["fountain", "power_plant", "small_factory", "manufacturing_plant", "industrial_complex", "electronics_factory", "robotics_factory", "robotics_laboratory", "cozy_cottage", "yurt", "hospital", "clinic", "police_station", "fire_station"];
+type MarkerKind = "smoke" | "steam" | "chimney" | "jet" | "horse" | "depot";
+export interface Emitter { kind: MarkerKind; pos: THREE.Vector3; seed: number; yaw?: number; sub?: string }
 
 const seeded = (seed: number) => { let s = seed % 2147483647 || 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
 
@@ -24,12 +25,12 @@ function useEmitters(city: CityDTO, defs: Map<string, BuildingDefinitionDTO>, la
   if (landmark) urls.push(landmark);
   const gltfs = useGLTF(urls.length ? urls : ["/assets/buildings/fountain.glb"]);
   return useMemo(() => {
-    const byUrl = new Map<string, { kind: MarkerKind; p: THREE.Vector3 }[]>();
+    const byUrl = new Map<string, { kind: MarkerKind; p: THREE.Vector3; sub?: string }[]>();
     urls.forEach((u, i) => {
-      const list: { kind: MarkerKind; p: THREE.Vector3 }[] = [];
+      const list: { kind: MarkerKind; p: THREE.Vector3; sub?: string }[] = [];
       gltfs[i]?.scene.traverse((o) => {
         const k = o.name.split("_")[0] as MarkerKind;
-        if (["smoke", "steam", "chimney", "jet", "horse"].includes(k)) list.push({ kind: k, p: o.position.clone() });
+        if (["smoke", "steam", "chimney", "jet", "horse", "depot"].includes(k)) list.push({ kind: k, p: o.position.clone(), sub: k === "depot" ? o.name.split("_")[1] : undefined });
       });
       byUrl.set(u, list);
     });
@@ -38,7 +39,7 @@ function useEmitters(city: CityDTO, defs: Map<string, BuildingDefinitionDTO>, la
     for (const b of placed) {
       const d = defs.get(b.definitionId)!;
       const m = buildingMatrix(b.x, b.z, b.rotation, d.footprintW, d.footprintD, b.level);
-      for (const mk of byUrl.get(d.assetPath) ?? []) out.push({ kind: mk.kind, pos: mk.p.clone().applyMatrix4(m), seed: seed++, yaw: -b.rotation * Math.PI / 2 });
+      for (const mk of byUrl.get(d.assetPath) ?? []) out.push({ kind: mk.kind, pos: mk.p.clone().applyMatrix4(m), seed: seed++, yaw: -b.rotation * Math.PI / 2, sub: mk.sub });
     }
     if (landmark) for (const mk of byUrl.get(landmark) ?? []) out.push({ kind: mk.kind, pos: mk.p.clone().applyMatrix4(landmarkMatrix), seed: seed++ });
     return out;
@@ -116,7 +117,7 @@ function Jets({ emitters, perJet }: { emitters: Emitter[]; perJet: number }) {
 }
 
 // ───────────────────────── Smoke, steam and chimneys ─────────────────────────
-const PUFF: Record<Exclude<MarkerKind, "jet" | "horse">, { life: number; size: number; rise: number; color: string }> = {
+const PUFF: Record<Exclude<MarkerKind, "jet" | "horse" | "depot">, { life: number; size: number; rise: number; color: string }> = {
   smoke: { life: 5, size: 0.42, rise: 0.9, color: "#6a6e73" },
   steam: { life: 4, size: 0.55, rise: 1.1, color: "#f4f6f8" },
   chimney: { life: 3.2, size: 0.28, rise: 0.6, color: "#a7a9ac" },
@@ -126,11 +127,11 @@ const PUFF: Record<Exclude<MarkerKind, "jet" | "horse">, { life: number; size: n
 export interface Burst { pos: THREE.Vector3; start: number; w: number; d: number }
 
 function Smoke({ emitters, perEmitter, bursts }: { emitters: Emitter[]; perEmitter: number; bursts: React.MutableRefObject<Burst[]> }) {
-  const src = emitters.filter((e) => e.kind !== "jet" && e.kind !== "horse");
+  const src = emitters.filter((e) => e.kind !== "jet" && e.kind !== "horse" && e.kind !== "depot");
   const BURST_PUFFS = 14, MAX_BURSTS = 4;
   const n = src.length * perEmitter + BURST_PUFFS * MAX_BURSTS;
   const ref = useRef<THREE.InstancedMesh>(null);
-  const colors = useMemo(() => src.map((e) => new THREE.Color(PUFF[e.kind as Exclude<MarkerKind, "jet" | "horse">].color)), [src]);
+  const colors = useMemo(() => src.map((e) => new THREE.Color(PUFF[e.kind as Exclude<MarkerKind, "jet" | "horse" | "depot">].color)), [src]);
   const dust = useMemo(() => new THREE.Color("#c9b99a"), []);
   const tmp = useMemo(() => ({ m: new THREE.Matrix4(), q: new THREE.Quaternion(), s: new THREE.Vector3(), p: new THREE.Vector3() }), []);
   useEffect(() => {
@@ -144,7 +145,7 @@ function Smoke({ emitters, perEmitter, bursts }: { emitters: Emitter[]; perEmitt
     const t = clock.elapsedTime, { m, q, s, p } = tmp;
     const wx = Math.cos(weather.windDir) * weather.wind, wz = Math.sin(weather.windDir) * weather.wind;
     src.forEach((e, ei) => {
-      const cfg = PUFF[e.kind as Exclude<MarkerKind, "jet" | "horse">];
+      const cfg = PUFF[e.kind as Exclude<MarkerKind, "jet" | "horse" | "depot">];
       for (let k = 0; k < perEmitter; k++) {
         const life = ((t + (k / perEmitter) * cfg.life + e.seed * 0.37) % cfg.life) / cfg.life; // 0..1
         const age = life * cfg.life;
@@ -177,10 +178,11 @@ function Smoke({ emitters, perEmitter, bursts }: { emitters: Emitter[]; perEmitt
 }
 
 // ───────────────────────── Children playing ─────────────────────────
-const KID_PLACES: Record<string, { kids: number; ball: boolean; yard?: boolean; adult?: boolean; crowd?: boolean }> = {
+// kids = children playing; adults = grown-ups strolling in the same place (2–3 in every park)
+const KID_PLACES: Record<string, { kids: number; ball: boolean; yard?: boolean; adult?: boolean; crowd?: boolean; adults?: number }> = {
   bazaar: { kids: 10, ball: false, adult: true, crowd: true },
-  small_park: { kids: 3, ball: false }, large_park: { kids: 5, ball: true }, playground: { kids: 5, ball: false },
-  sports_ground: { kids: 7, ball: true, crowd: true }, botanical_garden: { kids: 2, ball: false }, recreation_center: { kids: 3, ball: false },
+  small_park: { kids: 2, ball: false, adults: 2 }, large_park: { kids: 4, ball: true, adults: 3 }, playground: { kids: 5, ball: false, adults: 1 },
+  sports_ground: { kids: 7, ball: true, crowd: true }, botanical_garden: { kids: 1, ball: false, adults: 3 }, recreation_center: { kids: 3, ball: false, adults: 2 },
   elementary_school: { kids: 6, ball: true, yard: true }, high_school: { kids: 5, ball: true, yard: true }, sports_stadium: { kids: 10, ball: true, adult: true, crowd: true },
 };
 const KID_SHIRTS = ["#ff595e", "#ffca3a", "#8ac926", "#1982c4", "#6a4c93", "#ff924c", "#f15bb5", "#00bbf9"];
@@ -196,10 +198,12 @@ function Kids({ city, defs, max }: { city: CityDTO; defs: Map<string, BuildingDe
     const kids: Kid[] = [];
     const balls: Ball[] = [];
     const crowds: THREE.Vector3[] = [];
+    // every place first gets a few people (so no park or schoolyard is ever empty), then the rest fill up to the cap
+    const places: { place: (typeof KID_PLACES)[string]; area: Kid["area"]; idx: number[]; adults: number[] }[] = [];
     for (const b of city.buildings) {
       const place = KID_PLACES[b.definitionId];
       const d = defs.get(b.definitionId);
-      if (!place || !d || kids.length >= max) continue;
+      if (!place || !d) continue;
       const [w, dd] = footprintFor(d.footprintW, d.footprintD, b.rotation);
       const c = footprintCenter(b.x, b.z, w, dd);
       let area = { x0: c.x - w + 0.5, z0: c.z - dd + 0.5, x1: c.x + w - 0.5, z1: c.z + dd - 0.5 };
@@ -210,14 +214,22 @@ function Kids({ city, defs, max }: { city: CityDTO; defs: Map<string, BuildingDe
         const along = Math.abs(front.x) > Math.abs(front.z);
         area = along ? { x0: fx - 0.4, x1: fx + 0.4, z0: c.z - dd + 0.6, z1: c.z + dd - 0.6 } : { x0: c.x - w + 0.6, x1: c.x + w - 0.6, z0: fz - 0.4, z1: fz + 0.4 };
       }
-      const first = kids.length;
-      for (let i = 0; i < place.kids && kids.length < max; i++) {
-        const x = area.x0 + r() * (area.x1 - area.x0), z = area.z0 + r() * (area.z1 - area.z0);
-        kids.push({ area, x, z, tx: x, tz: z, wait: r() * 2, yaw: r() * 6, phase: r() * 6, jump: 0, speed: place.adult ? 0.5 + r() * 0.5 : 0.7 + r() * 0.6, adult: place.adult });
-      }
+      places.push({ place, area, idx: [], adults: [] });
       if (place.crowd) crowds.push(new THREE.Vector3(c.x, 0, c.z));
-      if (place.ball && kids.length - first >= 2) balls.push({ a: first, b: first + 1, t: r(), x: 0, z: 0, y: 0 });
     }
+    const add = (pl: (typeof places)[number], adult: boolean) => {
+      const { area } = pl;
+      const x = area.x0 + r() * (area.x1 - area.x0), z = area.z0 + r() * (area.z1 - area.z0);
+      (adult && !pl.place.adult ? pl.adults : pl.idx).push(kids.length);
+      kids.push({ area, x, z, tx: x, tz: z, wait: r() * 2, yaw: r() * 6, phase: r() * 6, jump: 0, speed: adult ? 0.35 + r() * 0.4 : 0.7 + r() * 0.6, adult });
+    };
+    for (const pl of places) { // guaranteed share
+      for (let i = 0; i < Math.min(pl.place.kids, 3) && kids.length < max; i++) add(pl, !!pl.place.adult);
+      for (let i = 0; i < (pl.place.adults ?? 0) && kids.length < max; i++) add(pl, true);
+    }
+    for (const pl of places) // the rest, as far as the cap allows
+      for (let i = Math.min(pl.place.kids, 3); i < pl.place.kids && kids.length < max; i++) add(pl, !!pl.place.adult);
+    for (const pl of places) if (pl.place.ball && pl.idx.length >= 2) balls.push({ a: pl.idx[0], b: pl.idx[1], t: r(), x: 0, z: 0, y: 0 });
     soundSources.crowds = crowds;
     return { kids, balls };
   }, [city.buildings, defs, max]);
@@ -467,7 +479,7 @@ export function Life({ city, defs, high, landmark, season }: { city: CityDTO; de
       <WindSway />
       <Jets emitters={emitters} perJet={high ? 70 : 30} />
       <Smoke emitters={emitters} perEmitter={high ? 9 : 5} bursts={bursts} />
-      <Kids city={city} defs={defs} max={high ? 70 : 30} />
+      <Kids city={city} defs={defs} max={high ? 130 : 60} />
       {season !== "winter" && <Rain count={high ? 2600 : 1000} />}
       <Clouds count={high ? 14 : 8} />
       <Birds count={high ? 12 : 6} />
@@ -476,6 +488,7 @@ export function Life({ city, defs, high, landmark, season }: { city: CityDTO; de
       <Festive high={high} />
       <Animals city={city} defs={defs} emitters={emitters} high={high} />
       <Construction sites={sites} />
+      <Depots emitters={emitters} />
       <Mountains season={season} />
     </>
   );

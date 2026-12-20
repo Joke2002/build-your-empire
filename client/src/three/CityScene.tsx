@@ -311,6 +311,7 @@ export function CityScene(props: CitySceneProps) {
     const out: string[] = [];
     if (has("fire_station")) out.push("fire_truck");
     if (has("hospital", "clinic")) out.push("ambulance");
+    if (has("police_station")) out.push("police");
     if (has("elementary_school", "high_school")) out.push("school_bus");
     if (roadTiles.length >= 6) out.push("sweeper");
     return out;
@@ -341,6 +342,7 @@ export function CityScene(props: CitySceneProps) {
         screenSpacePanning={false}
       />
       <CameraBounds controls={controls} />
+      <DevCamera controls={controls} />
       <Terrain territories={city.territories} onTerritory={props.onTerritory} readOnly={props.readOnly} unlockLabel={props.labels?.unlockFor} />
       <Roads tiles={roadTiles} onTileClick={mode.kind === "view" ? (t) => {
         const r = city.buildings.find((b) => b.x === t.x && b.z === t.z && ROAD_IDS.includes(b.definitionId));
@@ -360,6 +362,20 @@ export function CityScene(props: CitySceneProps) {
   );
 }
 
+/** Debug helper: `?cam=x,z,height` points the camera at a spot (used for screenshots). */
+function DevCamera({ controls }: { controls: React.MutableRefObject<MapControlsImpl | null> }) {
+  const { camera } = useThree();
+  useEffect(() => {
+    const q = new URLSearchParams(location.search).get("cam");
+    if (!q || !controls.current) return;
+    const [x, z, h = 14] = q.split(",").map(Number);
+    controls.current.target.set(x, 0, z);
+    camera.position.set(x + h * 0.4, h, z + h * 0.8);
+    controls.current.update();
+  }, [camera, controls]);
+  return null;
+}
+
 /** Feeds the camera position, rain and daylight to the sound engine. */
 function SoundDriver() {
   useFrame(({ camera, clock }) => {
@@ -367,6 +383,7 @@ function SoundDriver() {
     soundSources.rain = weather.precip;
     soundSources.day = 1 - weather.night;
     updateSound(clock.elapsedTime);
+    soundSources.sirens.length = 0; // everyone pushes their sirens again next frame
   });
   return null;
 }

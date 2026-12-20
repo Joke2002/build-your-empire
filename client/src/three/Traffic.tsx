@@ -197,7 +197,7 @@ function fleet(lite: boolean) {
 
 /** Service vehicles that appear when the city has the matching building. */
 export const SPECIALS: Record<string, { emergency: boolean; morningOnly?: boolean }> = {
-  fire_truck: { emergency: true }, ambulance: { emergency: true }, school_bus: { emergency: false }, sweeper: { emergency: false, morningOnly: true },
+  fire_truck: { emergency: true }, ambulance: { emergency: true }, police: { emergency: true }, school_bus: { emergency: false }, sweeper: { emergency: false, morningOnly: true },
 };
 const EMERGENCY_LIGHTS = new Set(["sirenA", "sirenB", "lightRed", "lightBlue"]);
 
@@ -265,9 +265,9 @@ export function Traffic({ net, count, lite = false, specials = [] }: { net: Netw
       });
     }
     // one of each service vehicle the city has a building for
-    models.forEach(([name], model) => {
+    models.forEach(([name, weight], model) => {
       const sp = SPECIALS[name];
-      if (!sp) return;
+      if (!sp || weight !== 0) return; // only the extras added for this city's buildings
       const t = tiles[Math.floor(rnd() * tiles.length)];
       const m = net.masks.get(key(t.x, t.z)) ?? 0;
       const dirs = [0, 1, 2, 3].filter((d) => m & (1 << d));
@@ -321,7 +321,6 @@ export function Traffic({ net, count, lite = false, specials = [] }: { net: Netw
     // headlights at night (and in heavy rain)
     const lights = Math.max(weather.night, weather.precip * 0.6);
     beamMat.opacity = lights * 0.12; poolMat.opacity = lights * 0.55;
-    soundSources.sirens.length = 0;
     // 2) speed: free road, car ahead, red light
     cars.forEach((c, i) => {
       const cv = curve(c.din, c.dout, LANE);
