@@ -11,6 +11,7 @@ import { useCatalog, useQuality } from "../../store/catalog";
 import { CityScene, type CityMode } from "../../three/CityScene";
 import { Bar, useApi } from "./shared";
 import { CredentialsModal, StudentEditModal } from "./StudentManage";
+import { ParentReportButton } from "./Extras";
 
 interface CityView {
   student: { id: string; fullName: string; username: string | null; avatar: string; currentStreak: number; bestStreak: number; lastSeenAt: string | null; online: boolean };
@@ -84,6 +85,7 @@ export function StudentCity() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Button variant="secondary" data-testid="back-to-students" onClick={() => nav(backTo)}><ArrowLeft className="size-4" /> {backLabel}</Button>
         <div className="flex flex-wrap gap-2">
+          {id && <ParentReportButton studentId={id} />}
           <div className="inline-flex rounded-xl border border-white/10 bg-white/5 p-0.5" role="group" data-testid="city-mode">
             <button onClick={() => { setEdit(false); setMode({ kind: "view" }); }} className={cx("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium", !edit ? "bg-accent text-white" : "text-slate-300")}><Eye className="size-4" /> {t("viewMode")}</button>
             <button onClick={() => { setEdit(true); setMode({ kind: "view" }); }} className={cx("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium", edit ? "bg-amber-400 text-amber-950" : "text-slate-300")} data-testid="city-edit-mode"><Pencil className="size-4" /> {t("editMode")}</button>

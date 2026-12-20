@@ -118,6 +118,8 @@ export interface CityDTO {
   researchPerHour: number;
   /** 0..100 — homes with services nearby are happier and earn more. */
   happiness: number;
+  /** City policy: tax rate in percent. */
+  taxRate?: number;
 }
 
 export interface WalletDTO { gold: number; researchPoints: number; totalEarned: number }

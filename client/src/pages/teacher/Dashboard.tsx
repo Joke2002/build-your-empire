@@ -7,6 +7,7 @@ import { useT } from "../../i18n";
 import { useAuth } from "../../store/auth";
 import { PageHeader, StudentCard, useApi, useLiveStudents } from "./shared";
 import { RemindersCard } from "./TeacherTools";
+import { ProjectorButton } from "./Extras";
 
 interface DashboardData { totalClasses: number; totalStudents: number; online: number; activeLessons: number; totalAnswers: number; accuracy: number | null; recentStudents: StudentCardDTO[] }
 interface ClassRow { id: string; name: string; accessCode: string; studentCount: number; online: number; activeLesson: unknown }
@@ -21,7 +22,7 @@ export function Dashboard() {
   if (!data) return <PageLoader />;
   return (
     <div className="animate-in">
-      <PageHeader title={`${t("welcome")}, ${user?.fullName ?? ""}`} actions={<Link to="/teacher/classes"><Button>{t("newClass")}</Button></Link>} />
+      <PageHeader title={`${t("welcome")}, ${user?.fullName ?? ""}`} actions={<><ProjectorButton /><Link to="/teacher/classes"><Button>{t("newClass")}</Button></Link></>} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Stat label={t("totalClasses")} value={data.totalClasses} icon={<GraduationCap className="size-4" />} />
         <Stat label={t("totalStudents")} value={data.totalStudents} icon={<Users className="size-4" />} />

@@ -15,6 +15,7 @@ import { contentRouter } from "./routes/content.js";
 import { playRouter } from "./routes/play.js";
 import { teacherRouter } from "./routes/teacher.js";
 import { toolsRouter } from "./routes/tools.js";
+import { socialRouter } from "./routes/social.js";
 import { getDefinitions, invalidateDefinitions } from "./services/definitions.js";
 
 export function createApp() {
@@ -69,6 +70,7 @@ export function createApp() {
   app.use("/api/teacher", toolsRouter);
   app.use("/api/teacher", teacherRouter);
   app.use("/api/teacher", contentRouter);
+  app.use("/api/play", socialRouter);
   app.use("/api/play", playRouter);
   app.use("/uploads", express.static(config.UPLOAD_DIR, { maxAge: "7d", fallthrough: false }));
 
@@ -77,7 +79,7 @@ export function createApp() {
   // Single-service deployment: serve the built website (client/dist) from the same server.
   const dist = [path.resolve("client/dist"), path.resolve("../client/dist")].find((p) => fs.existsSync(path.join(p, "index.html")));
   if (dist) {
-    app.use(express.static(dist, { index: false, maxAge: "1h" }));
+    app.use(express.static(dist, { index: false, maxAge: "1h", setHeaders: (res, p) => { if (p.endsWith("sw.js") || p.endsWith(".webmanifest")) res.setHeader("Cache-Control", "no-cache"); } }));
     app.get(/^\/(?!api\/|uploads\/|socket\.io\/).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
   }
   app.use(errorHandler);

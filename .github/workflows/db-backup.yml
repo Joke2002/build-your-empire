@@ -1,0 +1,42 @@
+# Nightly encrypted database backup (03:00 Bishkek time), kept 14 days as a workflow artifact.
+# The repository is public, so the dump is encrypted before it is stored.
+# One-time setup (repository Settings → Secrets and variables → Actions → New repository secret):
+#   BACKUP_DATABASE_URL  – the Render Postgres "External Database URL"
+#   BACKUP_PASSPHRASE    – any long password; needed to decrypt:  gpg -d backup.sql.gz.gpg | gunzip > backup.sql
+name: Database backup
+on:
+  schedule:
+    - cron: "0 21 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check secrets
+        id: check
+        env:
+          URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$PASS" ]; then echo "::notice::Backup secrets are not set yet — skipping."; echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Dump, compress and encrypt
+        if: steps.check.outputs.ok == 'true'
+        env:
+          URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -o pipefail
+          docker run --rm -e URL postgres:17 sh -c 'pg_dump --no-owner --no-privileges "$URL"' | gzip -9 > backup.sql.gz
+          test -s backup.sql.gz
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" --symmetric --cipher-algo AES256 -o "backup-$(date -u +%Y-%m-%d).sql.gz.gpg" backup.sql.gz
+          rm backup.sql.gz
+          ls -la *.gpg
+      - name: Keep for 14 days
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_number }}
+          path: "*.sql.gz.gpg"
+          retention-days: 14

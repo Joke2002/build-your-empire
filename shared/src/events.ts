@@ -23,6 +23,11 @@ export const EV = {
   ACHIEVEMENT_UNLOCKED: "achievement:unlocked",
   // tests given to a group
   TESTS_CHANGED: "tests:changed",
+  TRADES_CHANGED: "trades:changed",
+  TRADE_DONE: "trade:done",
+  CITY_REACTION: "city:reaction",
+  HOMEWORK_CHANGED: "homework:changed",
+  HOMEWORK_SUBMITTED: "homework:submitted",
   // group project & city events
   PROJECT_UPDATED: "project:updated",
   PROJECT_STAGE: "project:stage",

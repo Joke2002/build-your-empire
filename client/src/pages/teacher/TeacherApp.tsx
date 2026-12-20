@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NavLink, Route, Routes } from "react-router-dom";
-import { BarChart3, BookMarked, BookOpen, ClipboardList, GraduationCap, LayoutDashboard, LogOut, Menu, Presentation, Settings, Trophy, Users, X } from "lucide-react";
+import { BarChart3, BookMarked, BookOpen, ClipboardList, GraduationCap, LayoutDashboard, LogOut, Menu, NotebookPen, Presentation, Settings, Trophy, Users, X } from "lucide-react";
 import { LanguageSwitcher, cx } from "../../components/ui";
 import { useT } from "../../i18n";
 import { useAuth } from "../../store/auth";
@@ -13,6 +13,7 @@ import { QuestionBank } from "./Questions";
 import { StudentCity } from "./StudentCity";
 import { Students } from "./Students";
 import { Tests } from "./Tests";
+import { HomeworkPage, Projector } from "./Extras";
 
 const NAV = [
   { to: "/teacher", key: "navDashboard", icon: LayoutDashboard, end: true },
@@ -20,6 +21,7 @@ const NAV = [
   { to: "/teacher/students", key: "navStudents", icon: Users },
   { to: "/teacher/courses", key: "navCourses", icon: BookMarked },
   { to: "/teacher/tests", key: "navTests", icon: ClipboardList },
+  { to: "/teacher/homework", key: "navHomework", icon: NotebookPen },
   { to: "/teacher/questions", key: "navQuestions", icon: BookOpen },
   { to: "/teacher/lessons", key: "navLessons", icon: Presentation },
   { to: "/teacher/leaderboard", key: "navLeaderboard", icon: Trophy },
@@ -79,6 +81,8 @@ export default function TeacherApp() {
             <Route path="leaderboard" element={<Leaderboard />} />
             <Route path="analytics" element={<Analytics />} />
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="homework" element={<HomeworkPage />} />
+            <Route path="projector" element={<Projector />} />
           </Routes>
         </main>
       </div>

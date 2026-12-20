@@ -8,6 +8,7 @@ import { api } from "../../lib/api";
 import { CourseDot, GroupPicker, type ClassLite, type CourseRow } from "./Courses";
 import { Bar, PageHeader, useApi } from "./shared";
 import { AiGenerate, FileImportButton, JournalButton, PrintTestButton } from "./TeacherTools";
+import { ImportByCodeButton, ShareTestButton } from "./Extras";
 
 interface Assignment { id: string; active: boolean; assignedAt: string; dueAt: string | null; class: { id: string; name: string }; students: number; started: number; finished: number }
 interface TestRow {
@@ -16,7 +17,7 @@ interface TestRow {
   assignments: Assignment[];
   questions: { question: { id: string; prompt: string; difficulty: Difficulty; type: string; archived: boolean } }[];
 }
-interface BankQ { id: string; prompt: string; difficulty: Difficulty; type: string; course: { id: string; name: string } | null }
+interface BankQ { id: string; prompt: string; difficulty: Difficulty; type: string; topic: string | null; course: { id: string; name: string } | null }
 
 /** Saved tests: create from pasted / AI text or the question bank, give to groups, see results. */
 export function Tests() {
@@ -42,6 +43,7 @@ export function Tests() {
           <option value="">{t("allCourses")}</option>
           {courses.data.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </Select>
+        <ImportByCodeButton onDone={reload} />
         <JournalButton />
         <Button onClick={() => setEditing("new")} data-testid="new-test"><Plus className="size-4" /> {t("newTest")}</Button>
       </>} />
@@ -70,6 +72,7 @@ export function Tests() {
                   {q.description && <div className="mt-1 line-clamp-2 text-sm text-slate-400">{q.description}</div>}
                 </div>
                 <div className="flex shrink-0 gap-1">
+                  <ShareTestButton quizId={q.id} />
                   <Button size="sm" variant="ghost" onClick={() => setEditing(q)} aria-label={t("edit")}><Pencil className="size-4" /></Button>
                   <Button size="sm" variant="ghost" onClick={() => setDel(q)} aria-label={t("delete")}><Trash2 className="size-4" /></Button>
                 </div>
@@ -239,7 +242,12 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
   const [busy, setBusy] = useState(false);
   const [aiTopic, setAiTopic] = useState("");
   const [aiCount, setAiCount] = useState(10);
-  const bank = useApi<BankQ[]>(tab === "bank" ? `/teacher/questions${courseId ? `?courseId=${courseId}` : ""}` : null);
+  const [topic, setTopic] = useState("");
+  const [bankTopic, setBankTopic] = useState("");
+  const [randomN, setRandomN] = useState(10);
+  const topics = useApi<{ topic: string; count: number }[]>("/teacher/questions/topics");
+  const bankQs = new URLSearchParams({ ...(courseId ? { courseId } : {}), ...(bankTopic ? { topic: bankTopic } : {}) }).toString();
+  const bank = useApi<BankQ[]>(tab === "bank" ? `/teacher/questions${bankQs ? `?${bankQs}` : ""}` : null);
 
   // When the course changes on a new test, pre-select the groups of that course.
   useEffect(() => { if (!test && course) setClassIds(course.classes.map((c) => c.id)); }, [course, test]);
@@ -268,7 +276,7 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
         title: title.trim(), description: description.trim(), courseId: courseId || null, classIds,
         timeLimitMin: timeLimit ? Math.max(1, Math.min(300, Number(timeLimit))) : null, shuffle, dueAt: due ? new Date(due).toISOString() : null,
         questionIds: kept.map((k) => k.id),
-        newQuestions: drafts.map((d) => ({ type: d.type, difficulty, prompt: d.prompt.trim(), codeSnippet: d.codeSnippet, explanation: d.explanation, options: d.options, answerKey: d.answerKey })),
+        newQuestions: drafts.map((d) => ({ type: d.type, difficulty, topic: topic.trim() || null, prompt: d.prompt.trim(), codeSnippet: d.codeSnippet, explanation: d.explanation, options: d.options, answerKey: d.answerKey })),
       };
       await api(test ? `/teacher/quizzes/${test.id}` : "/teacher/quizzes", { method: test ? "PUT" : "POST", body });
       try { if (courseId) localStorage.setItem("bye.lastCourse", courseId); } catch { /* private mode */ }
@@ -303,6 +311,7 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
               <TestOptions {...{ timeLimit, setTimeLimit, shuffle, setShuffle, due, setDue }} />
               <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
                 <Field label={t("difficultyForAll")}><Select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)}>{DIFFICULTIES.map((d) => <option key={d} value={d}>{t(`d.${d}`)}</option>)}</Select></Field>
+                <Field label={t("topicForNew")} hint={t("topicHint")}><Input value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={60} list="topic-list" data-testid="test-topic" /><datalist id="topic-list">{topics.data?.map((x) => <option key={x.topic} value={x.topic} />)}</datalist></Field>
                 <Field label={t("testDescription")}><Textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} className="min-h-10" /></Field>
               </div>
             </div>
@@ -350,16 +359,29 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
               </div>
             </div>
           ) : (
+            <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <Select value={bankTopic} onChange={(e) => setBankTopic(e.target.value)} className="w-auto min-w-44" data-testid="bank-topic"><option value="">{t("allTopics")}</option>{topics.data?.map((x) => <option key={x.topic} value={x.topic}>{x.topic} ({x.count})</option>)}</Select>
+              <span className="text-slate-400">{t("randomPick")}</span>
+              <Input type="number" min={1} max={100} value={randomN} onChange={(e) => setRandomN(Math.max(1, Math.min(100, Number(e.target.value) || 1)))} className="h-9 w-20" />
+              <Button size="sm" variant="secondary" disabled={!bank.data?.length} data-testid="random-pick" onClick={() => {
+                const pool = (bank.data ?? []).filter((q) => !kept.some((k) => k.id === q.id));
+                for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+                const add = pool.slice(0, randomN).map((q) => ({ id: q.id, prompt: q.prompt }));
+                setKept([...kept, ...add]); toast(t("addedN", { n: add.length }), "success");
+              }}>🎲 {t("addRandom")}</Button>
+            </div>
             <div className="max-h-[28rem] space-y-1 overflow-y-auto rounded-xl border border-white/10 p-2">
               {!bank.data ? <PageLoader /> : !bank.data.length ? <Empty>{t("noQuestions")}</Empty> : bank.data.map((q) => {
                 const on = kept.some((k) => k.id === q.id);
                 return (
                   <label key={q.id} className={cx("flex cursor-pointer items-start gap-2 rounded-lg p-2 text-sm", on ? "bg-accent/15" : "hover:bg-white/5")}>
                     <input type="checkbox" checked={on} onChange={() => setKept(on ? kept.filter((k) => k.id !== q.id) : [...kept, { id: q.id, prompt: q.prompt }])} className="mt-0.5 size-4 accent-accent" />
-                    <span className="flex-1 text-slate-200">{q.prompt}</span><Badge>{t(`d.${q.difficulty}`)}</Badge>
+                    <span className="flex-1 text-slate-200">{q.prompt}</span>{q.topic && <Badge tone="violet">{q.topic}</Badge>}<Badge>{t(`d.${q.difficulty}`)}</Badge>
                   </label>
                 );
               })}
+            </div>
             </div>
           )}
         </div>

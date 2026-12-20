@@ -135,3 +135,41 @@ export function projectStage(points: number, students: number): number {
 /** A wrongly answered question comes back after these delays (review attempt 0, 1, 2…). */
 export const REVIEW_DELAYS_HOURS = [6, 24, 72];
 export const REVIEW_GOLD_SHARE = 0.5;
+
+// ───────────────────────── City policy: taxes ─────────────────────────
+export const TAX_MIN = 0, TAX_MAX = 30, TAX_DEFAULT = 10;
+/**
+ * Higher taxes bring more gold to the city budget but make citizens unhappy (and unhappy
+ * citizens earn less). 10 % is neutral. Students find the balance themselves.
+ */
+export function taxEffect(rate: number): { incomeFactor: number; happinessDelta: number } {
+  const r = Math.max(TAX_MIN, Math.min(TAX_MAX, Math.round(rate)));
+  return { incomeFactor: Math.round((0.7 + r * 0.03) * 100) / 100, happinessDelta: (TAX_DEFAULT - r) * 2 };
+}
+
+// ───────────────────────── Seasonal challenges ─────────────────────────
+export interface SeasonalChallenge { id: string; icon: string; from: [number, number]; to: [number, number]; goal: number; reward: number; title: Localized; text: Localized }
+/** Month/day ranges (month 1–12). A range may wrap the new year. */
+export const SEASONAL_CHALLENGES: SeasonalChallenge[] = [
+  { id: "newyear", icon: "🎄", from: [12, 15], to: [1, 10], goal: 25, reward: 600, title: L("New Year challenge", "Новогодний вызов", "Жаңы жыл сынагы"), text: L("Answer 25 questions correctly during the New Year holidays.", "Ответьте верно на 25 вопросов за новогодние праздники.", "Жаңы жыл майрамында 25 суроого туура жооп бериңиз.") },
+  { id: "nooruz", icon: "🌷", from: [3, 14], to: [3, 28], goal: 20, reward: 500, title: L("Nooruz week", "Неделя Нооруза", "Нооруз жумалыгы"), text: L("Answer 20 questions correctly during Nooruz.", "Ответьте верно на 20 вопросов в дни Нооруза.", "Нооруз күндөрү 20 суроого туура жооп бериңиз.") },
+  { id: "knowledge", icon: "📚", from: [9, 1], to: [9, 14], goal: 20, reward: 400, title: L("Back to school", "Снова в школу", "Билим күнү"), text: L("Answer 20 questions correctly in the first two weeks of September.", "Ответьте верно на 20 вопросов в первые две недели сентября.", "Сентябрдын алгачкы эки жумасында 20 суроого туура жооп бериңиз.") },
+  { id: "victory_spring", icon: "🌱", from: [5, 1], to: [5, 15], goal: 20, reward: 400, title: L("Spring sprint", "Весенний рывок", "Жазгы спринт"), text: L("Answer 20 questions correctly in early May.", "Ответьте верно на 20 вопросов в начале мая.", "Майдын башында 20 суроого туура жооп бериңиз.") },
+];
+/** The active challenge (if any) with its exact start and end dates. */
+export function activeChallenge(now = new Date()): { c: SeasonalChallenge; start: Date; end: Date; key: string } | null {
+  const y = now.getFullYear();
+  for (const c of SEASONAL_CHALLENGES) {
+    const wraps = c.to[0] < c.from[0];
+    for (const sy of wraps ? [y - 1, y] : [y]) {
+      const start = new Date(sy, c.from[0] - 1, c.from[1]);
+      const end = new Date(wraps ? sy + 1 : sy, c.to[0] - 1, c.to[1], 23, 59, 59);
+      if (now >= start && now <= end) return { c, start, end, key: `season:${c.id}:${sy}` };
+    }
+  }
+  return null;
+}
+
+// ───────────────────────── Visiting classmates' cities ─────────────────────────
+/** Fixed reactions only — no free text between students (no room for unkind words). */
+export const CITY_REACTIONS = ["👍", "❤️", "🔥", "🏆", "😮"] as const;

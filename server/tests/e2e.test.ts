@@ -370,6 +370,7 @@ describe("16 Isolation between students and teachers", () => {
   it("another teacher cannot see this teacher's class, students or cities", async () => {
     const reg = await api().post("/api/auth/teacher/register").send({ email: `t2-${run}@test.dev`, password: "Secret123!", fullName: "Other" });
     const t2 = reg.body.token;
+    state.t2 = t2;
     expect((await api().get(`/api/teacher/classes/${state.classId}`).set(auth(t2))).status).toBe(404);
     expect((await api().get(`/api/teacher/students/${state.s1id}/city`).set(auth(t2))).status).toBe(404);
     expect((await api().get(`/api/teacher/students?classId=${state.classId}`).set(auth(t2))).status).toBe(404);
@@ -750,3 +751,89 @@ describe("City life: happiness, events, group project, mistake review, test opti
     expect(after.body.question).toBeNull();
   });
 });
+
+describe("Social play and more teacher tools", () => {
+  it("taxes raise income but lower happiness", async () => {
+    const low = await api().patch("/api/play/city/tax").set(auth(state.s1)).send({ rate: 0 });
+    expect(low.status).toBe(200);
+    const high = await api().patch("/api/play/city/tax").set(auth(state.s1)).send({ rate: 30 });
+    expect(high.body.city.taxRate).toBe(30);
+    expect(high.body.city.happiness).toBeLessThan(low.body.city.happiness);
+    expect((await api().patch("/api/play/city/tax").set(auth(state.s1)).send({ rate: 99 })).status).toBe(400);
+    await api().patch("/api/play/city/tax").set(auth(state.s1)).send({ rate: 10 });
+  });
+
+  it("students visit classmates' cities and leave an emoji (not on their own city)", async () => {
+    const list = await api().get("/api/play/classmates").set(auth(state.s1));
+    expect(list.body.some((x: any) => x.studentId === state.s2id)).toBe(true);
+    expect(list.body.some((x: any) => x.studentId === state.s1id)).toBe(false);
+    expect((await api().post(`/api/play/classmates/${state.s2id}/react`).set(auth(state.s1)).send({ emoji: "🔥" })).status).toBe(200);
+    expect((await api().post(`/api/play/classmates/${state.s2id}/react`).set(auth(state.s1)).send({ emoji: "💩" })).status).toBe(400);
+    const v = await api().get(`/api/play/classmates/${state.s2id}/city`).set(auth(state.s1));
+    expect(v.body).toMatchObject({ mine: "🔥", reactions: { "🔥": 1 } });
+    expect((await api().post(`/api/play/classmates/${state.s1id}/react`).set(auth(state.s1)).send({ emoji: "👍" })).status).toBe(400);
+  });
+
+  it("two classmates trade gold for research safely", async () => {
+    const w1 = await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } });
+    const w2 = await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s2id } });
+    await prisma.wallet.update({ where: { id: w2.id }, data: { researchPoints: w2.researchPoints + 20 } });
+    const offer = await api().post("/api/play/trades").set(auth(state.s1)).send({ giveGold: 30, wantResearch: 10 });
+    expect(offer.status).toBe(201);
+    expect((await api().post(`/api/play/trades/${offer.body.id}/accept`).set(auth(state.s1))).status).toBe(403);
+    const ok = await api().post(`/api/play/trades/${offer.body.id}/accept`).set(auth(state.s2));
+    expect(ok.status).toBe(200);
+    expect((await api().post(`/api/play/trades/${offer.body.id}/accept`).set(auth(state.s2))).status).toBe(404);
+    const a1 = await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } });
+    const a2 = await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s2id } });
+    expect(a1.researchPoints - w1.researchPoints).toBe(10);
+    expect(a2.researchPoints - w2.researchPoints).toBe(10); // +20 given above, −10 traded
+    expect((await api().post("/api/play/trades").set(auth(state.s1)).send({ giveGold: 10, wantGold: 5 })).body.error).toBe("TRADE_SAME");
+  });
+
+  it("weekly group competition and the seasonal challenge are reported", async () => {
+    const c = await api().get("/api/play/competition").set(auth(state.s1));
+    expect(c.body.standings.find((x: any) => x.id === state.classId).correct).toBeGreaterThan(0);
+    expect((await api().get("/api/teacher/competition").set(auth(state.teacher))).status).toBe(200);
+    const s = await api().get("/api/play/season").set(auth(state.s1));
+    expect(s.status).toBe(200);
+    if (s.body && s.body.progress < s.body.goal) expect((await api().post("/api/play/season/claim").set(auth(state.s1))).body.error).toBe("CHALLENGE_NOT_DONE");
+  });
+
+  it("homework: teacher gives it, student hands in text and a photo, teacher grades and gold is paid once", async () => {
+    const hw = await api().post("/api/teacher/homework").set(auth(state.teacher)).send({ classIds: [state.classId], title: "Цикл менен программа жаз", maxGold: 40 });
+    expect(hw.status).toBe(201);
+    const id = hw.body[0].id;
+    const mine = await api().get("/api/play/homework").set(auth(state.s1));
+    expect(mine.body[0]).toMatchObject({ id, mine: null });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+    const sub = await api().post(`/api/play/homework/${id}/submit`).set(auth(state.s1)).field("text", "for i in range(3): print(i)").attach("photo", png, { filename: "a.png", contentType: "image/png" });
+    expect(sub.status).toBe(201);
+    const view = await api().get(`/api/teacher/homework/${id}`).set(auth(state.teacher));
+    const row = view.body.students.find((x: any) => x.studentId === state.s1id);
+    expect(row.submission.imageUrl).toMatch(/^data:image\/png;base64,/);
+    const before = (await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } })).gold;
+    const g = await api().post(`/api/teacher/homework/submissions/${row.submission.id}/grade`).set(auth(state.teacher)).send({ grade: 4, feedback: "Жакшы" });
+    expect(g.body.gold).toBe(30);
+    expect((await api().post(`/api/teacher/homework/submissions/${row.submission.id}/grade`).set(auth(state.teacher)).send({ grade: 5 })).body.gold).toBe(0);
+    expect((await prisma.wallet.findUniqueOrThrow({ where: { studentId: state.s1id } })).gold).toBe(before + 30);
+    expect((await api().post(`/api/play/homework/${id}/submit`).set(auth(state.s1)).field("text", "again")).body.error).toBe("HOMEWORK_GRADED");
+  });
+
+  it("a teacher shares a test by code and another teacher copies it; parent report and backup work", async () => {
+    const share = await api().post(`/api/teacher/quizzes/${state.quizId}/share`).set(auth(state.teacher));
+    expect(share.body.code).toMatch(/^T-/);
+    const copy = await api().post("/api/teacher/quizzes/import").set(auth(state.t2)).send({ code: share.body.code });
+    expect(copy.status).toBe(201);
+    expect(copy.body.questions).toBe(2);
+    expect((await api().post("/api/teacher/quizzes/import").set(auth(state.teacher)).send({ code: share.body.code })).body.error).toBe("OWN_TEST");
+    const rep = await api().get(`/api/teacher/students/${state.s1id}/report?days=30`).set(auth(state.teacher));
+    expect(rep.body.student.fullName).toBeTruthy();
+    expect(rep.body.homework[0]).toMatchObject({ submitted: true, grade: 5 });
+    expect((await api().get(`/api/teacher/students/${state.s1id}/report`).set(auth(state.t2))).status).toBe(404);
+    const backup = await api().get("/api/teacher/export").set(auth(state.teacher));
+    expect(backup.body.format).toBe("build-your-empire-backup");
+    expect(JSON.stringify(backup.body)).not.toContain("passwordHash");
+  });
+});
+

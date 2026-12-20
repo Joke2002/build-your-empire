@@ -1,5 +1,5 @@
 import {
-  ACHIEVEMENTS, CITY_LEVELS, DECORATION_IDS, ROAD_IDS, cityHappiness, computeCityLevel, levelMultiplier,
+  ACHIEVEMENTS, CITY_LEVELS, DECORATION_IDS, ROAD_IDS, cityHappiness, computeCityLevel, incomeMultiplierFor, taxEffect, levelMultiplier,
   type CityStats, type EconomyConfig, type MissionSeed, type Subject,
 } from "@empire/shared";
 import { config } from "../config.js";
@@ -22,10 +22,10 @@ export async function correctBySubject(tx: Tx, studentId: string): Promise<Recor
   return out;
 }
 
-export async function computeStats(tx: Tx, studentId: string): Promise<CityStats & { incomePerHour: number; researchPerHour: number; happiness: number; roadTiles: number }> {
+export async function computeStats(tx: Tx, studentId: string): Promise<CityStats & { incomePerHour: number; researchPerHour: number; happiness: number; roadTiles: number; taxRate: number }> {
   const defs = await getDefinitions();
   const [city, correct, techs, wallet] = await Promise.all([
-    tx.city.findUnique({ where: { studentId }, select: { buildings: { select: { id: true, definitionId: true, level: true, x: true, z: true, rotation: true } } } }),
+    tx.city.findUnique({ where: { studentId }, select: { taxRate: true, buildings: { select: { id: true, definitionId: true, level: true, x: true, z: true, rotation: true } } } }),
     tx.studentAnswer.count({ where: { studentId, isCorrect: true } }),
     tx.studentTechnology.count({ where: { studentId } }),
     tx.wallet.findUnique({ where: { studentId }, select: { totalEarned: true } }),
@@ -44,13 +44,16 @@ export async function computeStats(tx: Tx, studentId: string): Promise<CityStats
     else if (ROAD_IDS.includes(b.definitionId)) roadTiles++;
   }
   // Citizens with schools, clinics, parks, shops and a road nearby are happier and earn more.
+  // Taxes: more gold for the budget, but citizens get less happy (which lowers earnings again).
   const happy = cityHappiness(city?.buildings ?? [], defs);
-  incomePerHour *= happy.incomeMultiplier;
+  const tax = taxEffect(city?.taxRate ?? 10);
+  const happiness = Math.max(0, Math.min(100, happy.score + tax.happinessDelta));
+  incomePerHour *= incomeMultiplierFor(happiness) * tax.incomeFactor;
   return {
     correctAnswers: correct, buildings, population, techs,
     totalEarned: wallet?.totalEarned ?? 0, hasBuildings: [...has],
     incomePerHour: Math.round(incomePerHour), researchPerHour: Math.round(researchPerHour),
-    happiness: happy.score, roadTiles,
+    happiness, roadTiles, taxRate: city?.taxRate ?? 10,
   };
 }
 

@@ -84,6 +84,7 @@ enum TransactionType {
   TEACHER_ADJUSTMENT
   PROJECT_BONUS
   EVENT_REWARD
+  TRADE
 }
 
 enum MissionType {
@@ -164,6 +165,10 @@ model StudentProfile {
   quizAttempts  QuizAttempt[]
   contributions ProjectContribution[]
   cityEvents    CityEvent[]
+  tradesMade    TradeOffer[]         @relation("tradeFrom")
+  tradesTaken   TradeOffer[]         @relation("tradeTo")
+  reactionsGiven CityReaction[]
+  homework      HomeworkSubmission[]
 }
 
 model Class {
@@ -185,6 +190,8 @@ model Class {
   courses               CourseClass[]
   assignments           QuizAssignment[]
   project               ClassProject?
+  trades                TradeOffer[]
+  homework              Homework[]
 
   @@index([teacherId])
 }
@@ -256,6 +263,8 @@ model Question {
   goldReward    Int?
   /// Answer key for non-option types: {value,tolerance} | {accepted:[...]} | {line}
   answerKey     Json             @default("{}")
+  /// Free topic label set by the teacher ("Циклдар", "Бөлчөктөр") for search and random tests.
+  topic         String?
   archived      Boolean          @default(false)
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
@@ -288,6 +297,8 @@ model Quiz {
   class       Class?           @relation(fields: [classId], references: [id], onDelete: SetNull)
   courseId    String?
   course      Course?          @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  /// Code another teacher can use to copy this test into their account (null = not shared).
+  shareCode   String?          @unique
   title       String
   description String           @default("")
   /// Minutes a student has once they open the test (null = no limit).
@@ -360,10 +371,13 @@ model City {
   name         String
   level        Int               @default(1)
   lastIncomeAt DateTime          @default(now())
+  /// City policy: tax rate in percent (0–30). More tax = more gold but less happy citizens.
+  taxRate      Int               @default(10)
   createdAt    DateTime          @default(now())
   updatedAt    DateTime          @updatedAt
   territories  Territory[]
   buildings    StudentBuilding[]
+  reactions    CityReaction[]
 }
 
 model Territory {
@@ -563,4 +577,77 @@ model CityEvent {
   resolvedAt DateTime?
 
   @@index([studentId, createdAt])
+}
+
+// ───────────── Trading between cities of one group ─────────────
+enum TradeStatus {
+  OPEN
+  DONE
+  CANCELLED
+}
+
+/// A student offers gold or research points and asks for the other in return; a classmate accepts.
+model TradeOffer {
+  id           String         @id @default(uuid())
+  classId      String
+  class        Class          @relation(fields: [classId], references: [id], onDelete: Cascade)
+  fromId       String
+  from         StudentProfile @relation("tradeFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  toId         String?
+  to           StudentProfile? @relation("tradeTo", fields: [toId], references: [id], onDelete: SetNull)
+  giveGold     Int            @default(0)
+  giveResearch Int            @default(0)
+  wantGold     Int            @default(0)
+  wantResearch Int            @default(0)
+  status       TradeStatus    @default(OPEN)
+  createdAt    DateTime       @default(now())
+  doneAt       DateTime?
+
+  @@index([classId, status])
+}
+
+/// A classmate's reaction to a city (fixed emoji only — no free text between students).
+model CityReaction {
+  id        String         @id @default(uuid())
+  cityId    String
+  city      City           @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  fromId    String
+  from      StudentProfile @relation(fields: [fromId], references: [id], onDelete: Cascade)
+  emoji     String
+  createdAt DateTime       @default(now())
+
+  @@unique([cityId, fromId])
+}
+
+// ───────────── Homework: text / code / photo answers graded by the teacher ─────────────
+model Homework {
+  id          String               @id @default(uuid())
+  teacherId   String
+  classId     String
+  class       Class                @relation(fields: [classId], references: [id], onDelete: Cascade)
+  title       String
+  description String               @default("")
+  dueAt       DateTime?
+  maxGold     Int                  @default(50)
+  createdAt   DateTime             @default(now())
+  submissions HomeworkSubmission[]
+
+  @@index([classId])
+  @@index([teacherId])
+}
+
+model HomeworkSubmission {
+  id          String         @id @default(uuid())
+  homeworkId  String
+  homework    Homework       @relation(fields: [homeworkId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  text        String         @default("")
+  imageUrl    String?
+  submittedAt DateTime       @default(now())
+  grade       Int?
+  feedback    String?
+  gradedAt    DateTime?
+
+  @@unique([homeworkId, studentId])
 }

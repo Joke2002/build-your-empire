@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Medal } from "lucide-react";
 import { AvatarImg, Card, Empty, Field, LanguageSwitcher, PageLoader, Select, cx, fmt } from "../../components/ui";
+import { BackupCard } from "./Extras";
 import { useT } from "../../i18n";
 import { useAuth } from "../../store/auth";
 import { ChangePasswordButton } from "../../components/ChangePassword";
@@ -129,6 +130,7 @@ export function SettingsPage() {
           <Select value={quality} onChange={(e) => setQuality(e.target.value as "low" | "high")}><option value="high">{t("high")}</option><option value="low">{t("low")}</option></Select>
         </Field>
       </Card>
+      {user?.role === "TEACHER" && <div className="mt-4"><BackupCard /></div>}
     </div>
   );
 }

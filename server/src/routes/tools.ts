@@ -6,12 +6,14 @@ import multer from "multer";
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { EV, STARTER_HOUSE_IDS, aiPromptTemplate, friendlyPassword, gradeFor, loginBase, mergeEconomy } from "@empire/shared";
-import { hashSecret, normalizeName, teacherOnly } from "../auth/auth.js";
-import { prisma, transaction } from "../db.js";
-import { HttpError, ah, badRequest, notFound, parse } from "../lib/http.js";
+import { hashSecret, normalizeName, randomCode, teacherOnly } from "../auth/auth.js";
+import { prisma, studentTransaction, transaction } from "../db.js";
+import { HttpError, ah, badRequest, conflict, notFound, parse } from "../lib/http.js";
 import { emitTo, rooms } from "../realtime.js";
 import { createCityForStudent } from "../services/city.js";
-import { studentCards } from "../services/notify.js";
+import { emitStudentProgress, studentCards } from "../services/notify.js";
+import { applyGold, lockWallet } from "../services/economy.js";
+import { competition } from "./social.js";
 import { ownedClass } from "./teacher.js";
 
 export const toolsRouter = Router();
@@ -192,4 +194,151 @@ toolsRouter.get("/reminders", ah(async (req, res) => {
     const pending = a.class.memberships.map((m) => m.student).filter((s) => !done.has(s.id)).sort((x, y) => x.fullName.localeCompare(y.fullName));
     return { id: a.id, title: a.quiz.title, class: { id: a.class.id, name: a.class.name }, dueAt: a.dueAt, students: a.class.memberships.length, finished: done.size, pending: pending.map((s) => s.fullName) };
   }));
+}));
+
+// ───────────── Question topics ─────────────
+toolsRouter.get("/questions/topics", ah(async (req, res) => {
+  const rows = await prisma.question.groupBy({ by: ["topic"], where: { teacherId: req.auth!.pid, archived: false, topic: { not: null } }, _count: true, orderBy: { topic: "asc" } });
+  res.json(rows.map((r) => ({ topic: r.topic, count: r._count })));
+}));
+
+// ───────────── Sharing tests between teachers ─────────────
+toolsRouter.post("/quizzes/:id/share", ah(async (req, res) => {
+  const quiz = await prisma.quiz.findFirst({ where: { id: req.params.id, teacherId: req.auth!.pid } });
+  if (!quiz) throw notFound("QUIZ_NOT_FOUND");
+  if (quiz.shareCode) { res.json({ code: quiz.shareCode }); return; }
+  for (let i = 0; i < 5; i++) {
+    const code = `T-${randomCode(6)}`;
+    try { await prisma.quiz.update({ where: { id: quiz.id }, data: { shareCode: code } }); res.json({ code }); return; } catch { /* rare clash: try another */ }
+  }
+  throw conflict("TRY_AGAIN");
+}));
+toolsRouter.delete("/quizzes/:id/share", ah(async (req, res) => {
+  const r = await prisma.quiz.updateMany({ where: { id: req.params.id, teacherId: req.auth!.pid }, data: { shareCode: null } });
+  if (!r.count) throw notFound("QUIZ_NOT_FOUND");
+  res.json({ ok: true });
+}));
+toolsRouter.post("/quizzes/import", ah(async (req, res) => {
+  const b = parse(z.object({ code: z.string().trim().toUpperCase().min(4).max(20) }), req.body);
+  const code = b.code.startsWith("T-") ? b.code : `T-${b.code}`;
+  const src = await prisma.quiz.findUnique({ where: { shareCode: code }, include: { questions: { orderBy: { position: "asc" }, include: { question: { include: { options: { orderBy: { position: "asc" } } } } } } } });
+  if (!src) throw notFound("SHARE_CODE_NOT_FOUND");
+  if (src.teacherId === req.auth!.pid) throw badRequest("OWN_TEST");
+  const me = req.auth!.pid;
+  const quiz = await transaction(async (tx) => {
+    const ids: string[] = [];
+    for (const { question: q } of src.questions) {
+      if (q.archived) continue;
+      const c = await tx.question.create({ data: {
+        teacherId: me, type: q.type, subject: q.subject, difficulty: q.difficulty, prompt: q.prompt, codeSnippet: q.codeSnippet, imageUrl: q.imageUrl,
+        explanation: q.explanation, timeLimitSec: q.timeLimitSec, goldReward: q.goldReward, answerKey: q.answerKey as never, topic: q.topic,
+        options: { create: q.options.map((o) => ({ text: o.text, isCorrect: o.isCorrect, position: o.position })) },
+      }, select: { id: true } });
+      ids.push(c.id);
+    }
+    return tx.quiz.create({ data: { teacherId: me, title: src.title, description: src.description, timeLimitMin: src.timeLimitMin, shuffle: src.shuffle, questions: { create: ids.map((questionId, position) => ({ questionId, position })) } } });
+  });
+  res.status(201).json({ id: quiz.id, title: quiz.title, questions: src.questions.length });
+}));
+
+// ───────────── Homework (teacher side) ─────────────
+toolsRouter.get("/homework", ah(async (req, res) => {
+  const f = parse(z.object({ classId: z.string().optional() }), req.query);
+  const list = await prisma.homework.findMany({
+    where: { teacherId: req.auth!.pid, ...(f.classId ? { classId: f.classId } : {}) }, orderBy: { createdAt: "desc" }, take: 100,
+    include: { class: { select: { id: true, name: true, _count: { select: { memberships: true } } } }, submissions: { select: { gradedAt: true } } },
+  });
+  res.json(list.map(({ submissions, ...h }) => ({ ...h, submitted: submissions.length, graded: submissions.filter((x) => x.gradedAt).length })));
+}));
+toolsRouter.post("/homework", ah(async (req, res) => {
+  const b = parse(z.object({ classIds: z.array(z.string()).min(1).max(30), title: z.string().trim().min(2).max(150), description: z.string().trim().max(5000).default(""), dueAt: z.string().datetime().nullish(), maxGold: z.number().int().min(0).max(500).default(50) }), req.body);
+  for (const id of b.classIds) await ownedClass(req.auth!.pid, id);
+  const created = [];
+  for (const classId of b.classIds) {
+    created.push(await prisma.homework.create({ data: { teacherId: req.auth!.pid, classId, title: b.title, description: b.description, dueAt: b.dueAt ? new Date(b.dueAt) : null, maxGold: b.maxGold } }));
+    emitTo(rooms.classStudents(classId), EV.HOMEWORK_CHANGED, {});
+  }
+  res.status(201).json(created);
+}));
+toolsRouter.delete("/homework/:id", ah(async (req, res) => {
+  const h = await prisma.homework.findFirst({ where: { id: req.params.id, teacherId: req.auth!.pid } });
+  if (!h) throw notFound("HOMEWORK_NOT_FOUND");
+  await prisma.homework.delete({ where: { id: h.id } });
+  emitTo(rooms.classStudents(h.classId), EV.HOMEWORK_CHANGED, {});
+  res.json({ ok: true });
+}));
+toolsRouter.get("/homework/:id", ah(async (req, res) => {
+  const h = await prisma.homework.findFirst({ where: { id: req.params.id, teacherId: req.auth!.pid }, include: { class: { select: { id: true, name: true } } } });
+  if (!h) throw notFound("HOMEWORK_NOT_FOUND");
+  const [members, subs] = await Promise.all([
+    prisma.classMembership.findMany({ where: { classId: h.classId }, include: { student: { select: { id: true, fullName: true, avatar: true } } }, orderBy: { student: { fullName: "asc" } } }),
+    prisma.homeworkSubmission.findMany({ where: { homeworkId: h.id } }),
+  ]);
+  res.json({ ...h, students: members.map((m) => ({ studentId: m.studentId, fullName: m.student.fullName, avatar: m.student.avatar, submission: subs.find((x) => x.studentId === m.studentId) ?? null })) });
+}));
+/** Grade 2–5; the first grading pays gold: 5 → all of maxGold, 4 → 75 %, 3 → 50 %, 2 → nothing. */
+toolsRouter.post("/homework/submissions/:id/grade", ah(async (req, res) => {
+  const b = parse(z.object({ grade: z.number().int().min(2).max(5), feedback: z.string().trim().max(1000).default("") }), req.body);
+  const sub = await prisma.homeworkSubmission.findFirst({ where: { id: req.params.id, homework: { teacherId: req.auth!.pid } }, include: { homework: true } });
+  if (!sub) throw notFound("SUBMISSION_NOT_FOUND");
+  const first = !sub.gradedAt;
+  const gold = first ? Math.round((sub.homework.maxGold * [0, 0, 0, 50, 75, 100][b.grade]) / 100) : 0;
+  const wallet = await studentTransaction(sub.studentId, async (tx) => {
+    await tx.homeworkSubmission.update({ where: { id: sub.id }, data: { grade: b.grade, feedback: b.feedback || null, gradedAt: new Date() } });
+    if (!gold) return null;
+    const w = await lockWallet(tx, sub.studentId);
+    await applyGold(tx, w, sub.studentId, gold, "TEACHER_ADJUSTMENT", `Homework: ${sub.homework.title}`.slice(0, 200));
+    return w;
+  });
+  if (wallet) await emitStudentProgress(sub.studentId, sub.homework.classId, wallet, { missionsCompleted: [], achievements: [] });
+  emitTo(rooms.student(sub.studentId), EV.HOMEWORK_CHANGED, { graded: true, title: sub.homework.title, grade: b.grade });
+  res.json({ ok: true, gold });
+}));
+
+// ───────────── Report for parents ─────────────
+toolsRouter.get("/students/:studentId/report", ah(async (req, res) => {
+  const f = parse(z.object({ days: z.coerce.number().int().min(1).max(120).default(7) }), req.query);
+  const m = await prisma.classMembership.findFirst({ where: { studentId: req.params.studentId, class: { teacherId: req.auth!.pid } }, include: { class: { select: { id: true, name: true } }, student: { select: { fullName: true, currentStreak: true, city: { select: { level: true, name: true } } } } } });
+  if (!m) throw notFound("STUDENT_NOT_FOUND");
+  const since = new Date(Date.now() - f.days * 24 * 3600_000);
+  const [answers, assignments, homework] = await Promise.all([
+    prisma.studentAnswer.findMany({ where: { studentId: m.studentId, answeredAt: { gte: since } }, select: { isCorrect: true, answeredAt: true } }),
+    prisma.quizAssignment.findMany({ where: { classId: m.classId, assignedAt: { gte: new Date(since.getTime() - 30 * 24 * 3600_000) } }, orderBy: { assignedAt: "asc" }, include: { quiz: { select: { title: true, questions: { select: { question: { select: { archived: true } } } } } } } }),
+    prisma.homework.findMany({ where: { classId: m.classId, createdAt: { gte: new Date(since.getTime() - 30 * 24 * 3600_000) } }, orderBy: { createdAt: "asc" }, include: { submissions: { where: { studentId: m.studentId } } } }),
+  ]);
+  const testAnswers = assignments.length ? await prisma.studentAnswer.groupBy({ by: ["assignmentId", "isCorrect"], where: { studentId: m.studentId, assignmentId: { in: assignments.map((a) => a.id) } }, _count: true }) : [];
+  const days = new Set(answers.map((a) => a.answeredAt.toISOString().slice(0, 10)));
+  res.json({
+    student: { fullName: m.student.fullName, className: m.class.name, cityLevel: m.student.city?.level ?? 1, streak: m.student.currentStreak },
+    period: { days: f.days, from: since, to: new Date() },
+    answered: answers.length, correct: answers.filter((a) => a.isCorrect).length, activeDays: days.size,
+    tests: assignments.map((a) => {
+      const total = a.quiz.questions.filter((q) => !q.question.archived).length;
+      const mine = testAnswers.filter((x) => x.assignmentId === a.id);
+      const answered = mine.reduce((s, x) => s + x._count, 0), correct = mine.filter((x) => x.isCorrect).reduce((s, x) => s + x._count, 0);
+      const percent = total ? Math.round((correct / total) * 100) : 0;
+      return { title: a.quiz.title, date: a.assignedAt, answered, total, percent: answered ? percent : null, grade: answered ? gradeFor(percent) : null };
+    }),
+    homework: homework.map((h) => ({ title: h.title, dueAt: h.dueAt, submitted: !!h.submissions[0], grade: h.submissions[0]?.grade ?? null })),
+  });
+}));
+
+// ───────────── Projector / competition (teacher view) ─────────────
+toolsRouter.get("/competition", ah(async (req, res) => { res.json(await competition(req.auth!.pid)); }));
+
+// ───────────── Backup: everything of this teacher as one JSON file ─────────────
+toolsRouter.get("/export", ah(async (req, res) => {
+  const tid = req.auth!.pid;
+  const [classes, courses, questions, quizzes, homework] = await Promise.all([
+    prisma.class.findMany({ where: { teacherId: tid }, select: { id: true, name: true, description: true, accessCode: true, createdAt: true, memberships: { select: { student: { select: { id: true, fullName: true, avatar: true, user: { select: { username: true } }, wallet: { select: { gold: true, researchPoints: true, totalEarned: true } }, city: { select: { name: true, level: true, taxRate: true, buildings: { select: { definitionId: true, x: true, z: true, rotation: true, level: true } } } } } } } } } }),
+    prisma.course.findMany({ where: { teacherId: tid } }),
+    prisma.question.findMany({ where: { teacherId: tid }, include: { options: true } }),
+    prisma.quiz.findMany({ where: { teacherId: tid }, include: { questions: { select: { questionId: true, position: true } }, assignments: { select: { classId: true, assignedAt: true, dueAt: true, active: true } } } }),
+    prisma.homework.findMany({ where: { teacherId: tid }, include: { submissions: { select: { studentId: true, text: true, grade: true, feedback: true, submittedAt: true } } } }),
+  ]);
+  const studentIds = classes.flatMap((c) => c.memberships.map((m) => m.student.id));
+  const answers = await prisma.studentAnswer.findMany({ where: { studentId: { in: studentIds } }, select: { studentId: true, questionId: true, assignmentId: true, isCorrect: true, answeredAt: true } });
+  const stamp = new Date().toISOString().slice(0, 10);
+  res.setHeader("Content-Disposition", `attachment; filename="build-your-empire-backup-${stamp}.json"`);
+  res.json({ format: "build-your-empire-backup", version: 1, exportedAt: new Date(), classes, courses, questions, quizzes, homework, answers });
 }));

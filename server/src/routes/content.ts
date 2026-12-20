@@ -86,6 +86,7 @@ const questionSchema = z.object({
   explanation: z.string().max(2000).nullish(),
   timeLimitSec: z.number().int().min(5).max(600).nullish(),
   goldReward: z.number().int().min(0).max(1000).nullish(),
+  topic: z.string().trim().max(60).nullish(),
   options: z.array(optionSchema).max(8).default([]),
   answerKey: z.object({
     value: z.number().optional(), tolerance: z.number().min(0).optional(),
@@ -122,7 +123,7 @@ function questionData(b: QuestionInput) {
     type: b.type as never, subject: (b.subject ?? "CS") as never, difficulty: b.difficulty as never, prompt: b.prompt,
     courseId: b.courseId ?? null,
     codeSnippet: b.codeSnippet || null, imageUrl: b.imageUrl || null, explanation: b.explanation || null, timeLimitSec: b.timeLimitSec ?? null,
-    goldReward: b.goldReward ?? null, answerKey: b.answerKey as never,
+    goldReward: b.goldReward ?? null, answerKey: b.answerKey as never, topic: b.topic?.trim() || null,
     options: { create: b.options.map((o, i) => ({ text: o.text, isCorrect: b.type === "ORDERING" ? false : o.isCorrect, position: i })) },
   };
 }
@@ -134,13 +135,14 @@ async function ownedQuestion(teacherId: string, id: string) {
 }
 
 contentRouter.get("/questions", ah(async (req, res) => {
-  const f = parse(z.object({ courseId: z.string().optional(), difficulty: z.string().optional(), type: z.string().optional(), search: z.string().max(100).optional() }), req.query);
+  const f = parse(z.object({ courseId: z.string().optional(), difficulty: z.string().optional(), type: z.string().optional(), search: z.string().max(100).optional(), topic: z.string().max(60).optional() }), req.query);
   const qs = await prisma.question.findMany({
     where: {
       teacherId: req.auth!.pid, archived: false,
       ...(f.courseId === "none" ? { courseId: null } : f.courseId ? { courseId: f.courseId } : {}),
       ...(f.difficulty ? { difficulty: f.difficulty as never } : {}), ...(f.type ? { type: f.type as never } : {}),
       ...(f.search ? { prompt: { contains: f.search, mode: "insensitive" as const } } : {}),
+      ...(f.topic ? { topic: f.topic } : {}),
     },
     include: { options: { orderBy: { position: "asc" } }, course: { select: { id: true, name: true, color: true } }, _count: { select: { answers: true } } },
     orderBy: { createdAt: "desc" },

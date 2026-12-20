@@ -62,6 +62,7 @@ export async function loadCityWithStats(studentId: string, tx: Tx | typeof prism
     incomePerHour: stats.incomePerHour,
     researchPerHour: stats.researchPerHour,
     happiness: stats.happiness,
+    taxRate: stats.taxRate,
   };
   return { city: dto, stats };
 }

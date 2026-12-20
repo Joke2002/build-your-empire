@@ -11,11 +11,14 @@ import { BuildingPanel } from "../../components/BuildingPanel";
 import { ChangePasswordButton } from "../../components/ChangePassword";
 import { QuestionCard } from "../../components/QuestionCard";
 import { EventBanner, ProjectPanel, ServicesList, type CityEventView } from "../../components/LifePanels";
+import { SocialPanel, VisitCity } from "../../components/SocialPanel";
+import { InstallAppButton } from "../../components/InstallApp";
 import { TechTree, type TechNode } from "../../components/TechTree";
 import { AvatarImg, Badge, Button, ConfirmDialog, LanguageSwitcher, Modal, PageLoader, Select, cx, fmt, toast } from "../../components/ui";
 import { translate, useLang, useT } from "../../i18n";
 const translateNow = (k: string, v?: Record<string, string | number>) => translate(useLang.getState().lang, k, v);
 import { api, ApiError } from "../../lib/api";
+import { QueuedOffline, flushQueue, queuedCount, sendAnswer } from "../../lib/offline";
 import { getSocket } from "../../lib/socket";
 import { useAuth } from "../../store/auth";
 import { setSoundEnabled } from "../../audio/sound";
@@ -57,7 +60,20 @@ export default function Game() {
   const [selected, setSelected] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>(null);
   const [category, setCategory] = useState<BuildingCategory | "ALL">("ALL");
-  const [panel, setPanel] = useState<"questions" | "tech" | "missions" | "leaderboard" | "menu" | "project" | null>(null);
+  const [panel, setPanel] = useState<"questions" | "tech" | "missions" | "leaderboard" | "menu" | "project" | "social" | null>(null);
+  const [visiting, setVisiting] = useState<string | null>(null);
+  // Weak internet: show it, keep answers on the device and send them when the connection returns.
+  const [offline, setOffline] = useState(typeof navigator !== "undefined" && !navigator.onLine);
+  const [queued, setQueued] = useState(() => queuedCount());
+  useEffect(() => {
+    const onQueue = () => setQueued(queuedCount());
+    const goOnline = () => { setOffline(false); flushQueue().then((n) => { if (n) { toast(t("queuedSent", { n }), "success"); refresh(); } }); };
+    const goOffline = () => setOffline(true);
+    window.addEventListener("bye:queue", onQueue); window.addEventListener("online", goOnline); window.addEventListener("offline", goOffline);
+    if (navigator.onLine) goOnline();
+    return () => { window.removeEventListener("bye:queue", onQueue); window.removeEventListener("online", goOnline); window.removeEventListener("offline", goOffline); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const atmos = useAtmosPrefs();
   const [sound, setSound] = useState(false);
   useEffect(() => () => setSoundEnabled(false), []);
@@ -122,6 +138,10 @@ export default function Game() {
     s.on(EV.CITY_UPDATED, onCity);
     const onTests = () => setTestsVersion((v) => v + 1);
     s.on(EV.TESTS_CHANGED, onTests);
+    const onReact = (r: { from: string; emoji: string }) => toast(`${r.emoji} ${t("reactedToCity", { name: r.from })}`, "gold");
+    const onTrade = (r: { by: string }) => toast(`🤝 ${t("tradeAccepted", { name: r.by })}`, "gold");
+    const onHw = (r?: { graded?: boolean; title?: string; grade?: number }) => { if (r?.graded) toast(`📘 ${r.title}: ${t("gradeCol")} ${r.grade}`, "gold"); else toast(`📘 ${t("newHomework")}`, "info"); };
+    s.on(EV.CITY_REACTION, onReact); s.on(EV.TRADE_DONE, onTrade); s.on(EV.HOMEWORK_CHANGED, onHw);
     let projTimer: ReturnType<typeof setTimeout> | undefined;
     const onProject = () => { clearTimeout(projTimer); projTimer = setTimeout(() => setProjectVersion((v) => v + 1), 2000); };
     const onStage = (p: { title?: Localized; bonus?: number }) => { toast(t("projectStageToast", { s: loc(p.title), g: p.bonus ?? 0 }), "gold"); setProjectVersion((v) => v + 1); };
@@ -133,7 +153,7 @@ export default function Game() {
     return () => {
       s.off(EV.WALLET_UPDATED, onWallet);
       for (const ev of [EV.LESSON_STARTED, EV.LESSON_PAUSED, EV.LESSON_RESUMED, EV.LESSON_ENDED, EV.QUESTION_PUBLISHED]) s.off(ev, onLesson);
-      s.off(EV.MISSION_COMPLETED, onMission); s.off(EV.ACHIEVEMENT_UNLOCKED, onAch); s.off(EV.CITY_UPDATED, onCity); s.off(EV.TESTS_CHANGED, onTests); s.off(EV.PROJECT_UPDATED, onProject); s.off(EV.PROJECT_STAGE, onStage); s.off(EV.CITY_EVENT, onEvent); clearTimeout(projTimer); s.off("connect", onLesson);
+      s.off(EV.MISSION_COMPLETED, onMission); s.off(EV.ACHIEVEMENT_UNLOCKED, onAch); s.off(EV.CITY_UPDATED, onCity); s.off(EV.TESTS_CHANGED, onTests); s.off(EV.CITY_REACTION, onReact); s.off(EV.TRADE_DONE, onTrade); s.off(EV.HOMEWORK_CHANGED, onHw); s.off(EV.PROJECT_UPDATED, onProject); s.off(EV.PROJECT_STAGE, onStage); s.off(EV.CITY_EVENT, onEvent); clearTimeout(projTimer); s.off("connect", onLesson);
     };
   }, [catalog, loc, refresh, t]);
 
@@ -183,7 +203,7 @@ export default function Game() {
   return (
     <div className="fixed inset-0 overflow-hidden bg-navy-950 select-none">
       <div className="absolute inset-0" data-testid="city-canvas">
-        <CityScene
+        {!visiting && <CityScene
           city={city} defs={byId} quality={quality} mode={mode} selectedId={selected}
           dayNight={atmos.dayNight} season={currentSeason(atmos.season)} landmark={landmark} weather={atmos.weather} cityEvent={state.event?.kind ?? null}
           onSelect={(id) => { setSelected(id); if (id) setTool(null); }}
@@ -199,9 +219,14 @@ export default function Game() {
           }}
           onRoads={(tiles) => mutate(() => api("/play/city/roads", { body: { tiles } }))}
           onMove={async (id, x, z, rotation) => { if (await mutate(() => api(`/play/city/buildings/${id}`, { method: "PATCH", body: { x, z, rotation } }))) setMode({ kind: "view" }); }}
-        />
+        />}
       </div>
 
+      {(offline || queued > 0) && (
+        <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex justify-center sm:top-20" data-testid="offline-banner">
+          <div className="rounded-full bg-amber-500/90 px-3 py-1 text-xs font-medium text-navy-950 shadow">{offline ? `📡 ${t("offlineNow")}` : ""}{queued > 0 ? ` ${t("queuedN", { n: queued })}` : ""}</div>
+        </div>
+      )}
       {/* ───── Top resource bar ───── */}
       <header className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2 sm:p-3">
         <div className="hud-panel pointer-events-auto flex items-center gap-2.5 rounded-2xl p-1 sm:p-1.5 sm:pr-3">
@@ -227,6 +252,7 @@ export default function Game() {
           <HudBtn icon={<FlaskConical />} label={t("techTree")} onClick={() => setPanel("tech")} />
           <HudBtn icon={<Target />} label={t("missions")} onClick={() => setPanel("missions")} dot={state.missions.some((m) => !m.completed && m.progress > 0)} />
           <HudBtn icon={<Landmark />} label={t("projectTitle")} onClick={() => setPanel("project")} />
+          <HudBtn icon={<Users />} label={t("myClassTitle")} onClick={() => setPanel("social")} />
           <HudBtn icon={<Trophy />} label={t("leaderboard")} onClick={() => setPanel("leaderboard")} className="hidden sm:flex" />
           <HudBtn icon={<MenuIcon />} label={t("menu")} onClick={() => setPanel("menu")} />
         </div>
@@ -371,6 +397,11 @@ export default function Game() {
           </div>
         </div>
       </Modal>
+      <Modal open={panel === "social"} onClose={() => setPanel(null)} wide title={t("myClassTitle")}>
+        <SocialPanel city={city} gold={state.wallet.gold} research={state.wallet.researchPoints} me={state.profile.id}
+          onCity={(c) => setState((st) => (st ? { ...st, city: c } : st))} onVisit={(id) => { setPanel(null); setVisiting(id); }} />
+      </Modal>
+      {visiting && <VisitCity studentId={visiting} defs={byId} quality={quality} onBack={() => setVisiting(null)} />}
       <Modal open={panel === "leaderboard"} onClose={() => setPanel(null)} title={t("leaderboard")}><StudentLeaderboard /></Modal>
       <Modal open={panel === "project"} onClose={() => setPanel(null)} wide title={t("projectTitle")}>
         <ProjectPanel url="/play/project" version={projectVersion} />
@@ -393,6 +424,7 @@ export default function Game() {
           </div>
           <Button variant="secondary" className="w-full sm:hidden" onClick={() => setPanel("leaderboard")}><Trophy className="size-4" /> {t("leaderboard")}</Button>
           <ChangePasswordButton className="w-full" />
+          <InstallAppButton className="w-full" />
           <Button variant="danger" className="w-full" onClick={logout}><LogOut className="size-4" /> {t("logout")}</Button>
         </div>
       </Modal>
@@ -543,12 +575,12 @@ function TestRunner({ id, onState, onAnswered, onBack }: { id: string; onState: 
     if (!view.question) return;
     setBusy(true);
     try {
-      const r = await api<AnswerResult>("/play/answer", { body: { questionId: view.question.id, assignmentId: id, answer } });
+      const r = await sendAnswer<AnswerResult>({ questionId: view.question.id, assignmentId: id, answer });
       setResult(r);
       announceAnswer(r);
       onState((s) => ({ ...s, wallet: { ...s.wallet, gold: r.newBalance } }));
       onAnswered();
-    } catch (e) { toast(err(e), "error"); if ((e as ApiError).code === "TEST_CLOSED") onBack(); } finally { setBusy(false); }
+    } catch (e) { if (e instanceof QueuedOffline) { toast(t("answerQueued"), "info"); return; } toast(err(e), "error"); if ((e as ApiError).code === "TEST_CLOSED") onBack(); } finally { setBusy(false); }
   };
   const shown = result ? view.answered + 1 : view.answered;
   return (
@@ -605,12 +637,12 @@ function PracticeTab({ onState, onAnswered, review, onDue }: { onState: (f: (s: 
   const submit = async (q: PublicQuestion, answer: unknown) => {
     setBusy(true);
     try {
-      const r = await api<AnswerResult>("/play/answer", { body: { questionId: q.id, answer, ...(review ? { review: true } : {}) } });
+      const r = await sendAnswer<AnswerResult>({ questionId: q.id, answer, ...(review ? { review: true } : {}) });
       setResult(r);
       announceAnswer(r);
       onState((s) => ({ ...s, wallet: { ...s.wallet, gold: r.newBalance } }));
       onAnswered();
-    } catch (e) { toast(err(e), "error"); } finally { setBusy(false); }
+    } catch (e) { if (e instanceof QueuedOffline) { toast(t("answerQueued"), "info"); return; } toast(err(e), "error"); } finally { setBusy(false); }
   };
   if (practice === undefined) return <PageLoader />;
   if (practice === null) return <p className="py-6 text-center text-sm text-slate-300">{review ? t("reviewEmpty") : t("noMoreQuestions")}</p>;

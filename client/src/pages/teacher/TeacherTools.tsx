@@ -25,8 +25,10 @@ export function openPrint(title: string, body: string, t: (k: string) => string)
     .card .n{font-weight:bold;font-size:13pt} .card .l{font-family:monospace;font-size:14pt}
     .hint{margin-top:10px;font-size:10pt;color:#555}
     @media print{.noprint{display:none}}
-  </style></head><body><div class="noprint" style="margin-bottom:12px"><button onclick="window.print()" style="font-size:14px;padding:6px 14px">🖨 ${esc(t("printNow"))}</button></div>${body}</body></html>`);
+  </style></head><body><div class="noprint" style="margin-bottom:12px"><button id="print-btn" style="font-size:14px;padding:6px 14px">🖨 ${esc(t("printNow"))}</button></div>${body}</body></html>`);
   w.document.close();
+  // listener attached from here: the page's security policy forbids inline onclick handlers
+  w.document.getElementById("print-btn")?.addEventListener("click", () => w.print());
   setTimeout(() => { try { w.focus(); w.print(); } catch { /* user prints manually */ } }, 400);
 }
 
