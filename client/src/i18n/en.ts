@@ -110,7 +110,7 @@ export const en = {
   "loginField": "Login or email",
   "loginFieldHint": "Students: your login. Teachers: your email.",
   "username": "Login",
-  "usernameHint": "3–30 characters: letters, digits, _ . - (you will sign in with it)",
+  "usernameHint": "3–60 characters: letters, digits, _ . - @ + (an e-mail works too; you will sign in with it)",
   "passwordRepeat": "Repeat password",
   "passwordsDontMatch": "Passwords don't match",
   "passwordHint": "At least 6 characters",
@@ -681,6 +681,12 @@ export const en = {
   "visit": "Visit",
   "weekTop": "Top of the week",
   "you": "You",
+  "errNameShort": "Enter the full name (at least 2 letters)",
+  "errNameChars": "The name may contain letters only (no digits or symbols)",
+  "errLogin.TOO_SHORT": "The login must be at least 3 characters",
+  "errLogin.TOO_LONG": "The login must be at most 60 characters",
+  "errLogin.BAD_CHARS": "Login: letters, digits and _ . - @ + only (no spaces)",
+  "errPasswordShort": "Password must be at least 6 characters",
 } as const;
 
 export type Dict = Record<keyof typeof en, string>;

@@ -26,7 +26,7 @@ const email = z.string().trim().toLowerCase().email().max(200);
 const password = z.string().min(8).max(200);
 const fullName = z.string().trim().min(2).max(80).regex(/^[\p{L}\p{M}\s'.-]+$/u, "Name may only contain letters");
 /** Student login: letters (any alphabet), digits, _ . - ; stored lower-case. */
-export const usernameSchema = z.string().trim().min(3).max(30).regex(/^[\p{L}\p{N}_.-]+$/u, "Login may contain letters, digits, _ . -").transform((u) => u.normalize("NFKC").toLocaleLowerCase());
+export const usernameSchema = z.string().trim().min(3).max(60).regex(/^[\p{L}\p{N}_.@+-]+$/u, "Login may contain letters, digits, _ . - @ +").transform((u) => u.normalize("NFKC").toLocaleLowerCase());
 export const studentPassword = z.string().min(6, "Password must be at least 6 characters").max(100);
 const code = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{6}$/);
 
@@ -77,7 +77,7 @@ authRouter.post("/student/join", joinLimiter, ah(async (req, res) => {
   const normalized = normalizeName(body.fullName);
   try {
     const result = await transaction(async (tx) => {
-      if (await tx.user.findUnique({ where: { username: body.username }, select: { id: true } })) throw conflict("USERNAME_TAKEN", "This login is already taken");
+      if (await tx.user.findFirst({ where: { OR: [{ username: body.username }, { email: body.username }] }, select: { id: true } })) throw conflict("USERNAME_TAKEN", "This login is already taken");
       const user = await tx.user.create({ data: { role: "STUDENT", username: body.username, passwordHash: await hashSecret(body.password), lastSeenAt: new Date() } });
       const student = await tx.studentProfile.create({ data: { userId: user.id, fullName: body.fullName.replace(/\s+/g, " "), avatar: body.avatar } });
       await tx.classMembership.create({ data: { classId: cls.id, studentId: student.id, normalizedName: normalized } });
@@ -109,11 +109,15 @@ authRouter.post("/student/join", joinLimiter, ah(async (req, res) => {
 authRouter.post("/login", loginLimiter, ah(async (req, res) => {
   const body = parse(z.object({ login: z.string().trim().min(1).max(200), password: z.string().min(1).max(200) }), req.body);
   const login = body.login.normalize("NFKC").toLocaleLowerCase();
-  const user = await prisma.user.findFirst({
-    where: login.includes("@") ? { email: login } : { username: login },
+  // A student's login may look like an e-mail, so "@" matches both teacher e-mails and student logins.
+  const candidates = await prisma.user.findMany({
+    where: login.includes("@") ? { OR: [{ email: login }, { username: login }] } : { username: login },
     include: { teacher: true, student: { include: { membership: { include: { class: { select: { id: true, name: true } } } } } } },
+    take: 2,
   });
-  if (!user || !(await verifySecret(body.password, user.passwordHash))) throw new HttpError(401, "INVALID_CREDENTIALS");
+  let user: (typeof candidates)[number] | undefined;
+  for (const c of candidates) if (await verifySecret(body.password, c.passwordHash)) { user = c; break; }
+  if (!user) throw new HttpError(401, "INVALID_CREDENTIALS");
   await prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: new Date() } });
   if (user.role === "TEACHER" && user.teacher) {
     return res.json({ token: signToken({ sub: user.id, role: "TEACHER", pid: user.teacher.id }), user: { role: "TEACHER", id: user.teacher.id, fullName: user.teacher.fullName, email: user.email, language: user.teacher.language } });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Check, Coins } from "lucide-react";
-import { AVATARS, STARTER_HOUSE_IDS } from "@empire/shared";
+import { AVATARS, NAME_RE, STARTER_HOUSE_IDS, loginProblem } from "@empire/shared";
 import { Button, Card, Field, Input, cx, toast } from "../components/ui";
 import { useT } from "../i18n";
 import { api } from "../lib/api";
@@ -62,9 +62,11 @@ export function Join() {
     }
   };
 
-  const nameOk = fullName.trim().length >= 2 && /^[\p{L}\p{M}\s'.-]+$/u.test(fullName.trim());
-  const userOk = /^[\p{L}\p{N}_.-]{3,30}$/u.test(username.trim());
-  const passOk = password.length >= 6 && password === password2;
+  const nameErr = fullName.trim().length < 2 ? t("errNameShort") : !NAME_RE.test(fullName.trim()) ? t("errNameChars") : null;
+  const lp = loginProblem(username);
+  const loginErr = lp ? t(`errLogin.${lp}`) : null;
+  const passErr = password.length < 6 ? t("errPasswordShort") : password !== password2 ? t("passwordsDontMatch") : null;
+  const [tried, setTried] = useState(false);
 
   return (
     <Shell>
@@ -100,13 +102,13 @@ export function Join() {
                 <div className="mt-1 text-lg font-semibold text-white">{cls.className}</div>
                 <div className="text-sm text-slate-400">{t("teacher")}: {cls.teacherName}</div>
               </div>
-              <Field label={t("fullName")}><Input value={fullName} onChange={(e) => setFullName(e.target.value)} autoFocus autoComplete="name" maxLength={80} /></Field>
-              <Field label={t("username")} hint={t("usernameHint")}><Input value={username} onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={30} data-testid="join-username" /></Field>
+              <Field label={t("fullName")} error={tried || fullName ? nameErr : null}><Input value={fullName} onChange={(e) => setFullName(e.target.value)} autoFocus autoComplete="name" maxLength={80} /></Field>
+              <Field label={t("username")} hint={t("usernameHint")} error={tried || username ? loginErr : null}><Input value={username} onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={60} data-testid="join-username" /></Field>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={t("password")} hint={t("passwordHint")}><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" data-testid="join-password" /></Field>
+                <Field label={t("password")} hint={t("passwordHint")} error={tried || password ? (password.length < 6 ? t("errPasswordShort") : null) : null}><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" data-testid="join-password" /></Field>
                 <Field label={t("passwordRepeat")} hint={password2 && password !== password2 ? t("passwordsDontMatch") : undefined}><Input type="password" value={password2} onChange={(e) => setPassword2(e.target.value)} autoComplete="new-password" data-testid="join-password2" /></Field>
               </div>
-              <div className="flex justify-between"><Button variant="ghost" onClick={() => setStep(0)}>{t("back")}</Button><Button disabled={!nameOk || !userOk || !passOk} onClick={() => setStep(2)}>{t("next")}</Button></div>
+              <div className="flex justify-between"><Button variant="ghost" onClick={() => setStep(0)}>{t("back")}</Button><Button onClick={() => { setTried(true); const e = nameErr ?? loginErr ?? passErr; if (e) { toast(e, "error"); return; } setStep(2); }} data-testid="join-next">{t("next")}</Button></div>
               <p className="text-center text-sm text-slate-400">{t("haveAccountLogin")} <Link to="/login" className="text-accent hover:underline">{t("signIn")}</Link></p>
             </div>
           )}

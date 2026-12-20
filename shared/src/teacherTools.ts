@@ -29,3 +29,14 @@ export function friendlyPassword(rnd: () => number = Math.random): string {
   const n = String(Math.floor(rnd() * 900) + 100);
   return `${w}${n}`;
 }
+
+/** Student login: 3–60 letters, digits or _ . - @ + (an e-mail address works too). */
+export const LOGIN_RE = /^[\p{L}\p{N}_.@+-]{3,60}$/u;
+/** Why a login is not accepted (null = fine). Used to explain a disabled "Create" button. */
+export function loginProblem(login: string): "TOO_SHORT" | "TOO_LONG" | "BAD_CHARS" | null {
+  const s = login.trim();
+  if (s.length < 3) return "TOO_SHORT";
+  if (s.length > 60) return "TOO_LONG";
+  return LOGIN_RE.test(s) ? null : "BAD_CHARS";
+}
+export const NAME_RE = /^[\p{L}\p{M}\s'.-]+$/u;

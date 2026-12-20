@@ -290,7 +290,7 @@ teacherRouter.patch("/students/:studentId", ah(async (req, res) => {
   if (b.classId && b.classId !== m.classId) await ownedClass(req.auth!.pid, b.classId);
   const profile = await prisma.studentProfile.findUniqueOrThrow({ where: { id: m.studentId }, select: { userId: true, fullName: true } });
   if (b.username !== undefined) {
-    const taken = await prisma.user.findUnique({ where: { username: b.username }, select: { id: true } });
+    const taken = await prisma.user.findFirst({ where: { OR: [{ username: b.username }, { email: b.username }] }, select: { id: true } });
     if (taken && taken.id !== profile.userId) throw conflict("USERNAME_TAKEN", "This login is already taken");
   }
   try {
@@ -328,7 +328,7 @@ teacherRouter.post("/classes/:id/students", ah(async (req, res) => {
     avatar: avatarSchema.default("explorer"),
     starterHouse: z.enum(STARTER_HOUSE_IDS as unknown as [string, ...string[]]).default("modern_house"),
   }), req.body);
-  if (await prisma.user.findUnique({ where: { username: b.username }, select: { id: true } })) throw conflict("USERNAME_TAKEN", "This login is already taken");
+  if (await prisma.user.findFirst({ where: { OR: [{ username: b.username }, { email: b.username }] }, select: { id: true } })) throw conflict("USERNAME_TAKEN", "This login is already taken");
   try {
     const student = await transaction(async (tx) => {
       const user = await tx.user.create({ data: { role: "STUDENT", username: b.username, passwordHash: await hashSecret(b.password) } });

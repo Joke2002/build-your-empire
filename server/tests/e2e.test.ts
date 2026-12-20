@@ -837,3 +837,21 @@ describe("Social play and more teacher tools", () => {
   });
 });
 
+describe("E-mail style student logins", () => {
+  it("a teacher can create a student whose login is an e-mail, and both can sign in", async () => {
+    const login = `qwerty-${run}@gmail.com`;
+    const c = await api().post(`/api/teacher/classes/${state.classId}/students`).set(auth(state.teacher)).send({ fullName: "Альберт", username: login, password: "ftrkd35mfk54", avatar: "explorer", starterHouse: "luxury_villa" });
+    expect(c.status).toBe(201);
+    const s = await api().post("/api/auth/login").send({ login: login.toUpperCase(), password: "ftrkd35mfk54" });
+    expect(s.status).toBe(200);
+    expect(s.body.user.role).toBe("STUDENT");
+    const t = await api().post("/api/auth/login").send({ login: `t-${run}@test.dev`, password: "Secret123!" });
+    expect(t.status).toBe(200);
+    expect(t.body.user.role).toBe("TEACHER");
+    const clash = await api().post(`/api/teacher/classes/${state.classId}/students`).set(auth(state.teacher)).send({ fullName: "Башка Бала", username: `t-${run}@test.dev`, password: "abcdef12" });
+    expect(clash.body.error).toBe("USERNAME_TAKEN");
+    expect((await api().post("/api/auth/login").send({ login, password: "wrong-password" })).status).toBe(401);
+    await api().delete(`/api/teacher/students/${s.body.user.id}`).set(auth(state.teacher));
+  });
+});
+

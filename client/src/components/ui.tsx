@@ -38,12 +38,12 @@ export function Card({ className, children, ...p }: { className?: string; childr
   return <div {...p} className={cx("rounded-2xl border border-white/8 bg-panel/80 backdrop-blur-sm", className)}>{children}</div>;
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string | null; children: ReactNode }) {
   return (
     <label className="block space-y-1.5">
       <span className="text-xs font-medium uppercase tracking-wide text-slate-400">{label}</span>
       {children}
-      {hint && <span className="block text-xs text-slate-500">{hint}</span>}
+      {error ? <span className="block text-xs font-medium text-rose-300" role="alert">⚠ {error}</span> : hint && <span className="block text-xs text-slate-500">{hint}</span>}
     </label>
   );
 }

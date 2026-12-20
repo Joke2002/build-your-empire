@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { Copy, Eye, KeyRound, Pencil, Trash2, UserPlus } from "lucide-react";
-import { AVATARS, STARTER_HOUSE_IDS, type StudentCardDTO } from "@empire/shared";
+import { AVATARS, LOGIN_RE, NAME_RE, STARTER_HOUSE_IDS, loginProblem, type StudentCardDTO } from "@empire/shared";
 import { AvatarImg, Button, ConfirmDialog, Field, Input, Modal, Select, cx, fmt, toast } from "../../components/ui";
 import { useT } from "../../i18n";
 import { useOpenStudent } from "./shared";
 import { api } from "../../lib/api";
 import { BulkStudentsButton } from "./TeacherTools";
 
-const USERNAME_RE = /^[\p{L}\p{N}_.-]{3,30}$/u;
+const USERNAME_RE = LOGIN_RE;
 
 /** Shows freshly created / reset login details once, with copy buttons. */
 export function CredentialsModal({ creds, onClose }: { creds: { fullName?: string; username: string | null; password: string } | null; onClose: () => void }) {
@@ -59,7 +59,7 @@ export function StudentEditModal({ student, classes, onClose, onSaved }: { stude
     <Modal open onClose={onClose} title={t("editStudent")} footer={<><Button variant="secondary" onClick={onClose}>{t("cancel")}</Button><Button loading={busy} disabled={f.fullName.trim().length < 2 || !userOk || !passOk} onClick={save} data-testid="save-student">{t("save")}</Button></>}>
       <div className="space-y-4">
         <Field label={t("fullName")}><Input value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} maxLength={80} /></Field>
-        <Field label={t("username")} hint={t("usernameHint")}><Input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value.replace(/\s/g, "") })} autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={30} data-testid="edit-username" /></Field>
+        <Field label={t("username")} hint={t("usernameHint")}><Input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value.replace(/\s/g, "") })} autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={60} data-testid="edit-username" /></Field>
         <Field label={t("newPassword")} hint={t("passwordHint")}><Input value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" data-testid="edit-password" /></Field>
         {classes.length > 1 && <Field label={t("moveToClass")}><Select value={f.classId} onChange={(e) => setF({ ...f, classId: e.target.value })}>{classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>}
         <Field label={t("stepAvatar")}>
@@ -82,14 +82,19 @@ export function AddStudentModal({ classId, open, onClose, onCreated }: { classId
   const [f, setF] = useState({ fullName: "", username: "", password: "", avatar: "explorer", starterHouse: STARTER_HOUSE_IDS[0] as string });
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (open) setF({ fullName: "", username: "", password: Math.random().toString(36).slice(2, 10), avatar: "explorer", starterHouse: STARTER_HOUSE_IDS[0] }); }, [open]);
-  const ok = f.fullName.trim().length >= 2 && USERNAME_RE.test(f.username) && f.password.length >= 6;
+  const [touched, setTouched] = useState(false);
+  const nameErr = f.fullName.trim().length < 2 ? t("errNameShort") : !NAME_RE.test(f.fullName.trim()) ? t("errNameChars") : null;
+  const lp = loginProblem(f.username);
+  const loginErr = lp ? t(`errLogin.${lp}`) : null;
+  const passErr = f.password.length < 6 ? t("errPasswordShort") : null;
+  const ok = !nameErr && !loginErr && !passErr;
   return (
-    <Modal open={open} onClose={onClose} title={t("addStudent")} footer={<><Button variant="secondary" onClick={onClose}>{t("cancel")}</Button><Button loading={busy} disabled={!ok}
-      onClick={async () => { setBusy(true); try { const c = await api<StudentCardDTO>(`/teacher/classes/${classId}/students`, { body: f }); onCreated(c, f.password); onClose(); } catch (e) { toast(err(e), "error"); } finally { setBusy(false); } }}>{t("create")}</Button></>}>
+    <Modal open={open} onClose={onClose} title={t("addStudent")} footer={<><Button variant="secondary" onClick={onClose}>{t("cancel")}</Button><Button loading={busy}
+      onClick={async () => { setTouched(true); if (!ok) { toast(nameErr ?? loginErr ?? passErr ?? "", "error"); return; } setBusy(true); try { const c = await api<StudentCardDTO>(`/teacher/classes/${classId}/students`, { body: f }); onCreated(c, f.password); onClose(); } catch (e) { toast(err(e), "error"); } finally { setBusy(false); } }}>{t("create")}</Button></>}>
       <div className="space-y-4">
-        <Field label={t("fullName")}><Input value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} maxLength={80} autoFocus /></Field>
-        <Field label={t("username")} hint={t("usernameHint")}><Input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value.replace(/\s/g, "") })} autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={30} /></Field>
-        <Field label={t("password")} hint={t("passwordHint")}><Input value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+        <Field label={t("fullName")} error={touched || f.fullName ? nameErr : null}><Input value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} maxLength={80} autoFocus /></Field>
+        <Field label={t("username")} hint={t("usernameHint")} error={touched || f.username ? loginErr : null}><Input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value.replace(/\s/g, "") })} autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={60} /></Field>
+        <Field label={t("password")} hint={t("passwordHint")} error={passErr}><Input value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label={t("stepAvatar")}><Select value={f.avatar} onChange={(e) => setF({ ...f, avatar: e.target.value })}>{AVATARS.map((a) => <option key={a.id} value={a.id}>{loc(a.name)}</option>)}</Select></Field>
           <Field label={t("stepHouse")}><Select value={f.starterHouse} onChange={(e) => setF({ ...f, starterHouse: e.target.value })}>{STARTER_HOUSE_IDS.map((h) => <option key={h} value={h}>{h.replace(/_/g, " ")}</option>)}</Select></Field>
