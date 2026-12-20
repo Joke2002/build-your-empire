@@ -6,6 +6,7 @@ import { Button, Card, Empty, PageLoader, Stat, fmt } from "../../components/ui"
 import { useT } from "../../i18n";
 import { useAuth } from "../../store/auth";
 import { PageHeader, StudentCard, useApi, useLiveStudents } from "./shared";
+import { RemindersCard } from "./TeacherTools";
 
 interface DashboardData { totalClasses: number; totalStudents: number; online: number; activeLessons: number; totalAnswers: number; accuracy: number | null; recentStudents: StudentCardDTO[] }
 interface ClassRow { id: string; name: string; accessCode: string; studentCount: number; online: number; activeLesson: unknown }
@@ -29,6 +30,7 @@ export function Dashboard() {
         <Stat label={t("questionsAnswered")} value={fmt(data.totalAnswers)} icon={<BookCheck className="size-4" />} />
         <Stat label={t("classPerformance")} value={data.accuracy === null ? "—" : `${data.accuracy}%`} icon={<Target className="size-4" />} tone="text-amber-300" />
       </div>
+      <RemindersCard />
 
       <div className="mt-8 grid gap-6 xl:grid-cols-[1fr_320px]">
         <section>

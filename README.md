@@ -153,6 +153,9 @@ The server also serves the built website, so one Render web service + one Render
    - `empire-db` (PostgreSQL, free plan) and
    - `build-your-empire` (Node web service, free plan): build `npm ci --include=dev && npm run build`,
      start = migrate + seed definitions + start. `JWT_SECRET` is generated, `DATABASE_URL` is linked.
+   Optional: set `ANTHROPIC_API_KEY` (and optionally `AI_MODEL`, default `claude-haiku-5-5`) in the
+   service's environment to turn on "Generate with AI now" in the test editor. Without it the editor
+   shows a ready prompt to paste into ChatGPT/Gemini instead. Never commit the key.
 3. Open `https://<service>.onrender.com`, register a teacher account, create a class, show the QR code.
    QR codes automatically use the Render address (`RENDER_EXTERNAL_URL`).
 

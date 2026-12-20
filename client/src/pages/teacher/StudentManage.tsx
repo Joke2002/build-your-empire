@@ -5,6 +5,7 @@ import { AvatarImg, Button, ConfirmDialog, Field, Input, Modal, Select, cx, fmt,
 import { useT } from "../../i18n";
 import { useOpenStudent } from "./shared";
 import { api } from "../../lib/api";
+import { BulkStudentsButton } from "./TeacherTools";
 
 const USERNAME_RE = /^[\p{L}\p{N}_.-]{3,30}$/u;
 
@@ -154,6 +155,7 @@ export function AddStudentButton({ classId, onCreated }: { classId: string; onCr
   return (
     <>
       <Button onClick={() => setOpen(true)} data-testid="add-student"><UserPlus className="size-4" /> {t("addStudent")}</Button>
+      <BulkStudentsButton classId={classId} />
       <AddStudentModal classId={classId} open={open} onClose={() => setOpen(false)} onCreated={(c, password) => { onCreated(c); setCreds({ fullName: c.fullName, username: c.username, password }); }} />
       <CredentialsModal creds={creds} onClose={() => setCreds(null)} />
     </>

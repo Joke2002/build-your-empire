@@ -73,6 +73,22 @@ export default function Game() {
   const touch = useMemo(() => matchMedia("(pointer: coarse)").matches, []);
   const [questionsOpen, setQuestionsOpen] = useState(() => window.innerWidth >= 640);
   const [testsVersion, setTestsVersion] = useState(0);
+  // Reminder: a test that is due within a day and not finished yet (once per test per session).
+  const [dueSoon, setDueSoon] = useState(false);
+  useEffect(() => {
+    const check = () => api<StudentTest[]>("/play/tests").then((l) => {
+      const soon = l.filter((x) => !x.done && !x.expired && x.dueAt && new Date(x.dueAt).getTime() - Date.now() < 24 * 3600_000);
+      setDueSoon(soon.length > 0);
+      for (const x of soon) {
+        const k = `bye.reminded.${x.id}`;
+        try { if (sessionStorage.getItem(k)) continue; sessionStorage.setItem(k, "1"); } catch { /* private mode */ }
+        toast(t("dueSoonToast", { test: x.title, d: new Date(x.dueAt!).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) }), "gold");
+      }
+    }).catch(() => { /* offline: try again later */ });
+    check();
+    const h = setInterval(check, 10 * 60_000);
+    return () => clearInterval(h);
+  }, [testsVersion, t]);
 
   const apply = useCallback((s: GameState) => {
     setState((prev) => {
@@ -207,7 +223,7 @@ export default function Game() {
           {floaters.map((f) => <span key={f.id} className="animate-float-up pointer-events-none absolute -bottom-6 left-4 text-base font-bold text-amber-300">{f.text}</span>)}
         </div>
         <div className="hud-panel pointer-events-auto flex gap-0.5 rounded-2xl p-1 sm:gap-1 sm:p-1.5">
-          <HudBtn icon={<BookOpen />} label={t("questions")} active={questionsOpen} onClick={() => setQuestionsOpen(!questionsOpen)} dot={!!liveQ} />
+          <HudBtn icon={<BookOpen />} label={t("questions")} active={questionsOpen} onClick={() => setQuestionsOpen(!questionsOpen)} dot={!!liveQ || dueSoon} />
           <HudBtn icon={<FlaskConical />} label={t("techTree")} onClick={() => setPanel("tech")} />
           <HudBtn icon={<Target />} label={t("missions")} onClick={() => setPanel("missions")} dot={state.missions.some((m) => !m.completed && m.progress > 0)} />
           <HudBtn icon={<Landmark />} label={t("projectTitle")} onClick={() => setPanel("project")} />

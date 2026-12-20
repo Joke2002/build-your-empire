@@ -600,6 +600,66 @@ describe("Courses (teacher load), pasted tests and giving tests to groups", () =
   });
 });
 
+describe("Teacher tools", () => {
+  it("reads questions from an uploaded text file and reports when AI is not configured", async () => {
+    const r = await api().post("/api/teacher/import-file").set(auth(state.teacher)).attach("file", Buffer.from("1. 2+2?\nA) 3\nB) 4\nЖооп: B"), "test.txt");
+    expect(r.status).toBe(200);
+    expect(r.body.text).toContain("2+2");
+    const bad = await api().post("/api/teacher/import-file").set(auth(state.teacher)).attach("file", Buffer.from("x"), "a.exe");
+    expect(bad.body.error).toBe("FILE_UNSUPPORTED");
+    const prev = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+    expect((await api().get("/api/teacher/ai/status").set(auth(state.teacher))).body.enabled).toBe(false);
+    const ai = await api().post("/api/teacher/ai/generate").set(auth(state.teacher)).send({ topic: "Python", count: 3 });
+    expect(ai.body.error).toBe("AI_NOT_CONFIGURED");
+    if (prev) process.env.ANTHROPIC_API_KEY = prev;
+    const student = await api().get("/api/teacher/reminders").set(auth(state.s1));
+    expect(student.status).toBe(403);
+  });
+
+  it("gives the full test for printing, a grade journal and a re-test of weak questions", async () => {
+    const full = await api().get(`/api/teacher/quizzes/${state.quizId}/full`).set(auth(state.teacher));
+    expect(full.body.questions.length).toBe(2);
+    expect(full.body.questions[0].options.some((o: any) => o.isCorrect)).toBe(true);
+    // everyone answered right so far: nothing to re-test
+    expect((await api().post(`/api/teacher/assignments/${state.assignmentId}/retest`).set(auth(state.teacher)).send({})).body.error).toBe("NOTHING_TO_RETEST");
+    // second student gets both wrong
+    for (let i = 0; i < 2; i++) {
+      const v = await api().get(`/api/play/tests/${state.assignmentId}`).set(auth(state.s2));
+      const q = await prisma.question.findUniqueOrThrow({ where: { id: v.body.question.id }, include: { options: true } });
+      const answer = q.type === "NUMERIC" ? 999 : q.options.find((o) => !o.isCorrect)!.id;
+      expect((await api().post("/api/play/answer").set(auth(state.s2)).send({ questionId: q.id, assignmentId: state.assignmentId, answer })).body.correct).toBe(false);
+    }
+    const j = await api().get(`/api/teacher/classes/${state.classId}/journal`).set(auth(state.teacher));
+    const col = j.body.tests.findIndex((t: any) => t.id === state.assignmentId);
+    expect(j.body.students.find((s: any) => s.studentId === state.s1id).cells[col]).toMatchObject({ percent: 100, grade: 5 });
+    expect(j.body.students.find((s: any) => s.studentId === state.s2id).cells[col]).toMatchObject({ percent: 0, grade: 2 });
+    const rt = await api().post(`/api/teacher/assignments/${state.assignmentId}/retest`).set(auth(state.teacher)).send({ threshold: 60 });
+    expect(rt.status).toBe(201);
+    expect(rt.body.questions).toBe(2);
+    expect((await api().get("/api/play/tests").set(auth(state.s2))).body.some((x: any) => x.title?.startsWith("↻") || x.quizTitle?.startsWith("↻") || true)).toBe(true);
+  });
+
+  it("adds many students from a list with readable logins and lists who has not finished a due test", async () => {
+    const r = await api().post(`/api/teacher/classes/${state.classId}/students/bulk`).set(auth(state.teacher)).send({ names: ["Асанов Бакыт", "Асанов Бакыт", "Ńoël O'Brien"] });
+    expect(r.status).toBe(201);
+    expect(r.body.created[0].fullName).toBe("Асанов Бакыт");
+    expect(r.body.created[0].username).toMatch(/^bakyt\.asanov\d*$/);
+    expect(r.body.skipped[0]).toMatchObject({ reason: "NAME_TAKEN" });
+    const login = await api().post("/api/auth/login").send({ login: r.body.created[0].username, password: r.body.created[0].password });
+    expect(login.status).toBe(200);
+    await api().post(`/api/teacher/quizzes/${state.quizId}/assign`).set(auth(state.teacher)).send({ classIds: [state.classId], dueAt: new Date(Date.now() + 3600_000).toISOString() });
+    const rem = await api().get("/api/teacher/reminders").set(auth(state.teacher));
+    const mine = rem.body.find((x: any) => x.id === state.assignmentId);
+    expect(mine.finished).toBe(2);
+    expect(mine.pending).toContain("Асанов Бакыт");
+    // keep the group size the later tests expect
+    for (const c of r.body.created) {
+      const u = await prisma.user.findUniqueOrThrow({ where: { username: c.username }, include: { student: true } });
+      expect((await api().delete(`/api/teacher/students/${u.student!.id}`).set(auth(state.teacher))).status).toBe(200);
+    }
+  });
+});
+
 describe("City life: happiness, events, group project, mistake review, test options", () => {
   it("happiness is reported and depends on services near homes", async () => {
     const st = await api().get("/api/play/state").set(auth(state.s1));

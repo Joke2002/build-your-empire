@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertTriangle, BarChart3, Check, ClipboardCopy, ClipboardList, FileSpreadsheet, Lock, Pencil, Plus, Presentation, Send, Sparkles, Trash2, Unlock, Users, X } from "lucide-react";
-import { DIFFICULTIES, aiPromptTemplate, guessTestTitle, parseQuestionsText, type Difficulty, type ImportedQuestion } from "@empire/shared";
+import { DIFFICULTIES, aiPromptTemplate, gradeFor, guessTestTitle, parseQuestionsText, type Difficulty, type ImportedQuestion } from "@empire/shared";
 import { Badge, Button, Card, ConfirmDialog, Empty, Field, Input, Modal, PageLoader, Select, Textarea, cx, toast } from "../../components/ui";
 import { useLang, useT } from "../../i18n";
 import { api } from "../../lib/api";
 import { CourseDot, GroupPicker, type ClassLite, type CourseRow } from "./Courses";
 import { Bar, PageHeader, useApi } from "./shared";
+import { AiGenerate, FileImportButton, JournalButton, PrintTestButton } from "./TeacherTools";
 
 interface Assignment { id: string; active: boolean; assignedAt: string; dueAt: string | null; class: { id: string; name: string }; students: number; started: number; finished: number }
 interface TestRow {
@@ -41,6 +42,7 @@ export function Tests() {
           <option value="">{t("allCourses")}</option>
           {courses.data.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </Select>
+        <JournalButton />
         <Button onClick={() => setEditing("new")} data-testid="new-test"><Plus className="size-4" /> {t("newTest")}</Button>
       </>} />
 
@@ -89,6 +91,7 @@ export function Tests() {
               <div className="mt-auto flex flex-wrap gap-2 pt-4">
                 <Button size="sm" onClick={() => setAssign(q)} data-testid="give-test"><Send className="size-4" /> {t("giveToGroups")}</Button>
                 <Button size="sm" variant="secondary" onClick={() => nav(`/teacher/lessons?quizId=${q.id}${q.assignments[0] ? `&classId=${q.assignments[0].class.id}` : ""}`)}><Presentation className="size-4" /> {t("runLive")}</Button>
+                <PrintTestButton quizId={q.id} />
               </div>
             </Card>
           ))}
@@ -134,11 +137,14 @@ function ResultsModal({ assignmentId, onClose, onChanged }: { assignmentId: stri
   const { t, err } = useT();
   const { data, reload } = useApi<Results>(`/teacher/assignments/${assignmentId}/results`);
   const [remove, setRemove] = useState(false);
+  const [retesting, setRetesting] = useState(false);
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); reload(); onChanged(); } catch (e) { toast(err(e), "error"); } };
   return (
     <Modal open onClose={onClose} wide="xl" title={data ? `${data.assignment.quiz.title} — ${data.assignment.class.name}` : t("results")}
       footer={data && <>
         <Button variant="ghost" className="mr-auto text-rose-300" onClick={() => setRemove(true)}><X className="size-4" /> {t("removeFromGroup")}</Button>
+        <Button variant="secondary" loading={retesting} disabled={!data.questions.some((q) => q.answered && q.correct / q.answered < 0.6)} title={t("retestHint")} data-testid="retest"
+          onClick={async () => { setRetesting(true); try { const r = await api<{ questions: number }>(`/teacher/assignments/${assignmentId}/retest`, { body: { threshold: 60, assign: true } }); toast(t("retestCreated", { n: r.questions, g: data.assignment.class.name }), "success"); onChanged(); } catch (e) { toast(err(e), "error"); } finally { setRetesting(false); } }}>↻ {t("retest")}</Button>
         <Button variant="secondary" onClick={() => exportResults(data, t).catch((e) => toast(err(e), "error"))} data-testid="export-excel"><FileSpreadsheet className="size-4" /> {t("exportExcel")}</Button>
         <Button variant="secondary" onClick={() => act(() => api(`/teacher/assignments/${assignmentId}`, { method: "PATCH", body: { active: !data.assignment.active } }))}>{data.assignment.active ? <><Lock className="size-4" /> {t("closeTest")}</> : <><Unlock className="size-4" /> {t("openTest")}</>}</Button>
       </>}>
@@ -146,9 +152,10 @@ function ResultsModal({ assignmentId, onClose, onChanged }: { assignmentId: stri
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="space-y-1.5">
             {data.students.map((s) => (
-              <div key={s.studentId} className="grid grid-cols-[1fr_auto_56px] items-center gap-3 rounded-xl bg-white/5 px-3 py-2 text-sm">
+              <div key={s.studentId} className="grid grid-cols-[1fr_auto_28px_56px] items-center gap-3 rounded-xl bg-white/5 px-3 py-2 text-sm">
                 <span className="truncate text-slate-100">{s.fullName}</span>
                 <span className="text-xs tabular-nums text-slate-400">{s.answered}/{data.total}</span>
+                <span className="text-center text-base font-bold text-white" title={t("gradeCol")}>{s.answered ? gradeFor(s.score) : ""}</span>
                 <span className={cx("text-right font-semibold tabular-nums", !s.answered ? "text-slate-500" : s.score >= 80 ? "text-emerald-300" : s.score >= 50 ? "text-amber-300" : "text-rose-300")}>{s.answered ? `${s.score}%` : "—"}</span>
               </div>
             ))}
@@ -172,11 +179,11 @@ function ResultsModal({ assignmentId, onClose, onChanged }: { assignmentId: stri
 /** Results as a real .xlsx file: one row per student, ✓/✗ per question, score and gold. */
 async function exportResults(data: Results, t: (k: string, v?: Record<string, string | number>) => string) {
   const { default: writeXlsxFile } = await import("write-excel-file/browser");
-  const head = [t("student"), t("answeredCol"), t("correctAnswers"), `${t("score")} %`, t("gold"), t("finishedAtCol"), ...data.questions.map((_, i) => `${i + 1}`)];
+  const head = [t("student"), t("answeredCol"), t("correctAnswers"), `${t("score")} %`, t("gradeCol"), t("gold"), t("finishedAtCol"), ...data.questions.map((_, i) => `${i + 1}`)];
   const rows = [
     head.map((value) => ({ value, fontWeight: "bold" as const })),
     ...data.students.map((s) => [
-      { value: s.fullName }, { value: s.answered }, { value: s.correct }, { value: s.score }, { value: s.gold },
+      { value: s.fullName }, { value: s.answered }, { value: s.correct }, { value: s.score }, { value: s.answered ? gradeFor(s.score) : "" }, { value: s.gold },
       { value: s.finishedAt ? new Date(s.finishedAt).toLocaleString() : "" },
       ...data.questions.map((q) => ({ value: q.id in s.answers ? (s.answers[q.id] ? "✓" : "✗") : "" })),
     ]),
@@ -185,7 +192,7 @@ async function exportResults(data: Results, t: (k: string, v?: Record<string, st
   ];
   const safe = `${data.assignment.quiz.title} - ${data.assignment.class.name}`.replace(/[^\p{L}\p{N} _.-]/gu, "").slice(0, 80) || "results";
   const write = writeXlsxFile as unknown as (rows: unknown[], o: unknown) => { toBlob: () => Promise<Blob> };
-  const blob = await write(rows, { sheet: "Results", columns: [{ width: 28 }, { width: 11 }, { width: 11 }, { width: 9 }, { width: 9 }, { width: 18 }, ...data.questions.map(() => ({ width: 5 }))] }).toBlob();
+  const blob = await write(rows, { sheet: "Results", columns: [{ width: 28 }, { width: 11 }, { width: 11 }, { width: 9 }, { width: 7 }, { width: 9 }, { width: 18 }, ...data.questions.map(() => ({ width: 5 }))] }).toBlob();
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url; a.download = `${safe}.xlsx`;
@@ -319,7 +326,7 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
           {tab === "paste" ? (
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="space-y-3">
-                <p className="text-sm text-slate-400">{t("pasteHint")}</p>
+                <div className="flex flex-wrap items-center gap-2"><p className="flex-1 text-sm text-slate-400">{t("pasteHint")}</p><FileImportButton onText={setText} /></div>
                 <Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t("pastePlaceholder")} className="code-block min-h-64 lg:min-h-80" spellCheck={false} data-testid="paste-area" />
                 <details className="rounded-xl bg-violet-500/10 p-3 ring-1 ring-violet-300/20">
                   <summary className="flex cursor-pointer items-center gap-2 text-sm font-medium text-violet-100"><Sparkles className="size-4" /> {t("aiHelper")}</summary>
@@ -329,6 +336,7 @@ function TestEditor({ test, courses, classes, defaultCourseId, onClose, onSaved 
                       <Input value={aiTopic} onChange={(e) => setAiTopic(e.target.value)} placeholder={`${t("aiTopic")}: ${course?.name ?? ""}`} />
                       <Input type="number" min={1} max={50} value={aiCount} onChange={(e) => setAiCount(Math.max(1, Math.min(50, Number(e.target.value) || 10)))} aria-label={t("aiCount")} />
                     </div>
+                    <AiGenerate topic={aiTopic || course?.name || ""} count={aiCount} lang={lang} onText={setText} />
                     <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-navy-950/70 p-2 text-xs text-slate-300">{prompt}</pre>
                     <Button size="sm" variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(prompt); toast(t("copied"), "success"); } catch { toast(prompt, "info"); } }}><ClipboardCopy className="size-4" /> {t("copy")}</Button>
                   </div>

@@ -14,6 +14,7 @@ import { authRouter } from "./routes/auth.js";
 import { contentRouter } from "./routes/content.js";
 import { playRouter } from "./routes/play.js";
 import { teacherRouter } from "./routes/teacher.js";
+import { toolsRouter } from "./routes/tools.js";
 import { getDefinitions, invalidateDefinitions } from "./services/definitions.js";
 
 export function createApp() {
@@ -65,6 +66,7 @@ export function createApp() {
   }));
 
   app.use("/api/auth", authRouter);
+  app.use("/api/teacher", toolsRouter);
   app.use("/api/teacher", teacherRouter);
   app.use("/api/teacher", contentRouter);
   app.use("/api/play", playRouter);
