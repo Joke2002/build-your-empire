@@ -215,6 +215,18 @@ export const lightPoolMaterial = (color: string) => new THREE.MeshBasicMaterial(
 const poolMat = lightPoolMaterial("#ffe9b0");
 const beamGeo = new THREE.ConeGeometry(0.5, 2.0, 16, 1, true).rotateX(-Math.PI / 2).translate(0, 0, 1.0);
 const poolGeo = new THREE.PlaneGeometry(1.5, 2.6).rotateX(-Math.PI / 2);
+// motion blur streak: fades out behind the car (alpha gradient along its length)
+const blurGeo = new THREE.PlaneGeometry(0.6, 1).translate(0, -0.5, 0);
+const blurTex = (() => {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas"); c.width = 16; c.height = 64;
+  const g = c.getContext("2d")!; const gr = g.createLinearGradient(0, 0, 0, 64);
+  gr.addColorStop(0, "#ffffff"); gr.addColorStop(1, "#000000");
+  g.fillStyle = gr; g.fillRect(0, 0, 16, 64);
+  const side = g.createLinearGradient(0, 0, 16, 0); side.addColorStop(0, "rgba(0,0,0,0.9)"); side.addColorStop(0.5, "rgba(0,0,0,0)"); side.addColorStop(1, "rgba(0,0,0,0.9)");
+  g.fillStyle = side; g.fillRect(0, 0, 16, 64);
+  return new THREE.CanvasTexture(c);
+})();
 
 interface Car {
   x: number; z: number; din: number; dout: number; s: number; v: number; vmax: number;
@@ -260,7 +272,8 @@ export function Traffic({ net, count, lite = false, specials = [] }: { net: Netw
       const big = models[model][0] === "bus" || models[model][0] === "truck";
       out.push({
         x: t.x, z: t.z, din, dout: chooseExit(net, t.x, t.z, din, rnd), s: rnd() * 0.6, v: 0,
-        vmax: (big ? 1.9 : 2.4) + rnd() * 0.6, model, halfLen: halfLens[model], stuck: 0, ghost: 0,
+        // some drivers are in a hurry: they speed on straight roads (and get motion blur)
+        vmax: (big ? 1.9 : 2.3) + rnd() * 0.6 + (!big && rnd() < 0.3 ? 1.3 : 0), model, halfLen: halfLens[model], stuck: 0, ghost: 0,
         wx: 0, wz: 0, fx: 0, fz: 1,
       });
     }
@@ -296,9 +309,21 @@ export function Traffic({ net, count, lite = false, specials = [] }: { net: Netw
     for (const sx of [-0.2, 0.2]) { const b = new THREE.Mesh(beamGeo, beamMat); b.position.set(sx, 0.27, c.halfLen - 0.05); beams.add(b); }
     const pool = new THREE.Mesh(poolGeo, poolMat); pool.position.set(0, 0.03, c.halfLen + 1.3); beams.add(pool);
     obj.add(beams);
-    return { obj, tail: tail as THREE.MeshStandardMaterial | null, sirens, beams };
+    // spinning wheels
+    const wheels: THREE.Object3D[] = [];
+    obj.traverse((o) => { if (/^wheel_/.test(o.name)) wheels.push(o); });
+    // motion blur: a streak of the body colour behind fast cars, stretched by speed
+    let bodyColor = new THREE.Color("#888888");
+    obj.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m?.name === "body") bodyColor = m.color.clone(); });
+    const blurMat = new THREE.MeshBasicMaterial({ color: bodyColor, alphaMap: blurTex, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    const blur = new THREE.Group();
+    const top = new THREE.Mesh(blurGeo, blurMat); top.rotation.x = Math.PI / 2; top.position.y = 0.32; blur.add(top);
+    const side = new THREE.Mesh(blurGeo, blurMat); side.rotation.y = Math.PI / 2; side.rotation.z = Math.PI / 2; side.scale.set(0.55, 1, 1); side.position.y = 0.3; blur.add(side);
+    blur.position.z = -c.halfLen; blur.visible = false;
+    obj.add(blur);
+    return { obj, tail: tail as THREE.MeshStandardMaterial | null, sirens, beams, wheels, blur, blurMat };
   }), [cars, gltfs]);
-  useEffect(() => () => instances.forEach((i) => { i.tail?.dispose(); i.sirens.forEach((m) => m.dispose()); }), [instances]);
+  useEffect(() => () => instances.forEach((i) => { i.tail?.dispose(); i.blurMat.dispose(); i.sirens.forEach((m) => m.dispose()); }), [instances]);
 
   const rnd = useMemo(() => seeded(977), []);
   const p = useMemo(() => ({ x: 0, z: 0, tx: 0, tz: 1 }), []);
@@ -392,6 +417,12 @@ export function Traffic({ net, count, lite = false, specials = [] }: { net: Netw
       instances[i].beams.visible = Math.max(weather.night, weather.precip * 0.6) > 0.05;
       const target = Math.atan2(c.fx, c.fz);
       obj.rotation.y += Math.atan2(Math.sin(target - obj.rotation.y), Math.cos(target - obj.rotation.y)) * Math.min(1, dt * 14);
+      const inst = instances[i];
+      for (const w of inst.wheels) w.rotation.x += (c.v * dt) / 0.14;
+      // motion blur streak above ~2.6 units/s
+      const k = Math.max(0, Math.min(1, (c.v - 2.6) / 1.2));
+      inst.blur.visible = k > 0.02 && !c.hidden;
+      if (inst.blur.visible) { inst.blurMat.opacity = 0.32 * k; inst.blur.scale.set(1, 1, 0.4 + k * 1.4); }
     });
   });
 

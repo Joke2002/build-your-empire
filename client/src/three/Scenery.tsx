@@ -22,6 +22,26 @@ export function Construction({ sites }: { sites: MutableRefObject<Burst[]> }) {
   return <>{active.map((s) => <Site key={`${s.start}`} site={s} />)}</>;
 }
 
+/** Welding sparks: bright points thrown up from the site that fall back with gravity. */
+function Sparks({ at }: { at: THREE.Vector3 }) {
+  const N = 60;
+  const geo = useMemo(() => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3)); return g; }, []);
+  const parts = useMemo(() => Array.from({ length: N }, () => ({ p: new THREE.Vector3(0, -99, 0), v: new THREE.Vector3(), life: Math.random() })), []);
+  const mat = useMemo(() => new THREE.PointsMaterial({ color: "#ffb347", size: 0.08, sizeAttenuation: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), []);
+  useFrame((_, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.05), arr = geo.attributes.position.array as Float32Array;
+    parts.forEach((q, i) => {
+      q.life -= dt * 1.6;
+      if (q.life <= 0) { q.life = 0.6 + Math.random() * 0.5; q.p.copy(at).add(new THREE.Vector3((Math.random() - 0.5) * 0.3, 0.5, (Math.random() - 0.5) * 0.3)); q.v.set((Math.random() - 0.5) * 2.2, 1.2 + Math.random() * 2, (Math.random() - 0.5) * 2.2); }
+      q.v.y -= 6 * dt; q.p.addScaledVector(q.v, dt);
+      if (q.p.y < 0.05) { q.p.y = 0.05; q.v.multiplyScalar(0.3); }
+      arr.set([q.p.x, q.p.y, q.p.z], i * 3);
+    });
+    geo.attributes.position.needsUpdate = true;
+  });
+  return <points geometry={geo} material={mat} frustumCulled={false} />;
+}
+
 function Site({ site }: { site: Burst }) {
   const jib = useRef<THREE.Group>(null), hook = useRef<THREE.Group>(null), root = useRef<THREE.Group>(null);
   const workers = useRef<(THREE.Group | null)[]>([]);
@@ -65,6 +85,7 @@ function Site({ site }: { site: Burst }) {
           </group>
         </group>
       </group>
+      <Sparks at={site.pos} />
       {crew.map((c, i) => (
         <group key={i} ref={(o) => { workers.current[i] = o; }} scale={0.95}>
           <mesh position={[0, 0.3, 0]}><boxGeometry args={[0.16, 0.42, 0.12]} /><meshStandardMaterial color="#264653" /></mesh>

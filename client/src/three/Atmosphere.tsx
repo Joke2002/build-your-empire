@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Sky } from "@react-three/drei";
+import { Sky, SoftShadows } from "@react-three/drei";
+import { Sky as SkyObject } from "three/examples/jsm/objects/Sky.js";
+import { enhanceMaterial, setSurfaceDetail } from "./surfaces";
 import * as THREE from "three";
 import type { DayNight, Season } from "../store/catalog";
 import { updateWeather, weather } from "./weather";
@@ -80,6 +82,18 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
   const windows = useRef<THREE.MeshStandardMaterial[]>([]);
   const bg = useMemo(() => new THREE.Color(), []);
   const fogC = useMemo(() => new THREE.Color(), []);
+  const { gl } = useThree();
+  // Image-based lighting from a physically based sky: rendered into an environment map (like an
+  // HDRI) and refreshed as the sun moves, so metal and glass reflect the real sky colour.
+  const env = useMemo(() => {
+    const skyScene = new THREE.Scene();
+    const sky = new SkyObject(); sky.scale.setScalar(1000); skyScene.add(sky);
+    const u = sky.material.uniforms;
+    u.turbidity.value = 5; u.rayleigh.value = 1.4; u.mieCoefficient.value = 0.005; u.mieDirectionalG.value = 0.8;
+    return { skyScene, sky, pmrem: new THREE.PMREMGenerator(gl), target: null as THREE.WebGLRenderTarget | null, lastDir: new THREE.Vector3(), lastAt: -100 };
+  }, [gl]);
+  useEffect(() => () => { env.target?.dispose(); env.pmrem.dispose(); scene.environment = null; }, [env, scene]);
+  useEffect(() => { setSurfaceDetail(high ? 1 : 0); }, [high]);
 
   useEffect(() => {
     scene.background = new THREE.Color(DAY_BG);
@@ -116,13 +130,27 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
     const dayT = Math.min(1, phase / 0.76);
     const ang = dayT * Math.PI;
     const sunPos = new THREE.Vector3(Math.cos(ang) * 90, Math.max(-20, Math.sin(ang) * 85) + 6, 40);
+    weather.sunDir.copy(n > 0.6 ? new THREE.Vector3(-60, 80, -30) : sunPos).normalize();
+    const elev = Math.max(0, sunPos.y / sunPos.length());
+    weather.golden = n > 0.8 ? 0 : Math.max(0, 1 - elev / 0.45) * (1 - n * 1.2);
+    // refresh the sky environment map when the sun has moved enough (cheap enough every few seconds)
+    if (env.lastDir.angleTo(sunPos) > (high ? 0.04 : 0.12) || t - env.lastAt > (high ? 8 : 25)) {
+      env.lastDir.copy(sunPos); env.lastAt = t;
+      env.sky.material.uniforms.sunPosition.value.copy(sunPos);
+      env.sky.material.uniforms.turbidity.value = 4 + gloom * 10;
+      const next = env.pmrem.fromScene(env.skyScene, 0, 1, 2000);
+      env.target?.dispose(); env.target = next;
+      scene.environment = next.texture;
+    }
+    (scene as THREE.Scene & { environmentIntensity: number }).environmentIntensity = THREE.MathUtils.lerp(0.5, 0.08, n) * (1 - gloom * 0.4);
     if (sun.current) {
       const dusk = Math.max(0, 1 - Math.abs(n - 0.35) * 3) * (n > 0 && n < 1 ? 1 : 0);
       sun.current.position.copy(n > 0.6 ? new THREE.Vector3(-60, 80, -30) : sunPos);
       sun.current.color.copy(SUN_DAY).lerp(SUN_DUSK, dusk).lerp(MOON, Math.max(0, n - 0.5) * 2);
       sun.current.intensity = THREE.MathUtils.lerp(2.1, 0.35, n) * (1 - gloom * 0.7);
     }
-    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(0.85, 0.28, n) * (1 - gloom * 0.25) + weather.flash * 2.5;
+    // the sky environment now does most of the ambient light; the hemisphere fills in
+    if (hemi.current) hemi.current.intensity = THREE.MathUtils.lerp(0.45, 0.22, n) * (1 - gloom * 0.25) + weather.flash * 2.5;
     const u = (sky.current?.material as THREE.ShaderMaterial | undefined)?.uniforms;
     if (u?.sunPosition) u.sunPosition.value.copy(sunPos);
     bg.copy(DAY_BG).lerp(RAIN_BG, gloom).lerp(NIGHT_BG, n); fogC.copy(DAY_FOG).lerp(RAIN_BG, gloom).lerp(NIGHT_FOG, n);
@@ -142,6 +170,7 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
         // dark window glass of buildings lights up at night (vehicles are marked noGlow)
         if (m && !Array.isArray(m) && m.name === "glass" && !m.userData.noGlow && m.emissive) { panes.push(m); return; }
         if (m && !Array.isArray(m) && m.name === "curtain") patchCurtain(m);
+        if (high && m && !Array.isArray(m)) enhanceMaterial(m);
         if (!m || Array.isArray(m) || !m.emissive || SKIP_EMISSIVE.has(m.name)) return;
         if (m.userData.baseEI === undefined) { if (m.emissiveIntensity <= 0 || m.emissive.getHex() === 0) return; m.userData.baseEI = m.emissiveIntensity; }
         list.push(m);
@@ -169,6 +198,7 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
         color="#fff4e0"
         castShadow={high}
         shadow-mapSize={[2048, 2048]}
+        shadow-radius={6}
         shadow-camera-left={-70}
         shadow-camera-right={70}
         shadow-camera-top={70}
@@ -178,6 +208,9 @@ export function Atmosphere({ high, dayNight, season, weatherMode = "auto", storm
         shadow-normalBias={0.04}
       />
       {season === "winter" && <Snow count={high ? 2500 : 900} />}
+      {high && <SoftShadows size={22} samples={10} focus={0.4} />}
+      {high && <LightShafts />}
+      {high && <DustMotes />}
     </>
   );
 }
@@ -209,4 +242,75 @@ function Snow({ count }: { count: number }) {
       <pointsMaterial color="#ffffff" size={0.35} sizeAttenuation transparent opacity={0.85} depthWrite={false} />
     </points>
   );
+}
+
+// ───────────────────────── Volumetric light: sun shafts ─────────────────────────
+const shaftTex = (() => {
+  if (typeof document === "undefined") return null;
+  const c = document.createElement("canvas"); c.width = 64; c.height = 256;
+  const g = c.getContext("2d")!;
+  const lin = g.createLinearGradient(0, 0, 0, 256); lin.addColorStop(0, "rgba(255,255,255,0)"); lin.addColorStop(0.25, "rgba(255,255,255,1)"); lin.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = lin; g.fillRect(0, 0, 64, 256);
+  g.globalCompositeOperation = "destination-in";
+  const side = g.createLinearGradient(0, 0, 64, 0); side.addColorStop(0, "rgba(0,0,0,0)"); side.addColorStop(0.5, "rgba(0,0,0,1)"); side.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = side; g.fillRect(0, 0, 64, 256);
+  return new THREE.CanvasTexture(c);
+})();
+
+/**
+ * God rays: soft beams of sunlight slanting through the air, strongest at sunrise / sunset and
+ * after rain. Additive, camera-facing quads aligned to the sun direction (cheap "volumetric" look).
+ */
+function LightShafts() {
+  const N = 9;
+  const group = useRef<THREE.Group>(null);
+  const mat = useMemo(() => new THREE.MeshBasicMaterial({ map: shaftTex, color: "#ffe2b0", transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }), []);
+  const geo = useMemo(() => new THREE.PlaneGeometry(1, 1), []);
+  const seeds = useMemo(() => Array.from({ length: N }, (_, i) => ({ x: (Math.sin(i * 12.9) * 0.5) * 70, z: (Math.cos(i * 7.3) * 0.5) * 70, w: 3 + (i % 3) * 2.5, ph: i * 1.7 })), []);
+  const tmp = useMemo(() => new THREE.Vector3(), []);
+  useFrame(({ camera, clock }) => {
+    const g = group.current;
+    if (!g) return;
+    const strength = (0.25 + weather.golden * 0.75) * (1 - weather.night) * (1 - weather.precip) * (0.4 + Math.min(0.6, weather.clouds));
+    mat.opacity = strength * 0.11;
+    mat.color.set(weather.golden > 0.5 ? "#ffc58a" : "#fff0d0");
+    g.visible = strength > 0.03;
+    g.children.forEach((m, i) => {
+      const s = seeds[i];
+      tmp.set(s.x, 0, s.z).addScaledVector(weather.sunDir, 45);
+      m.position.copy(tmp);
+      m.up.copy(weather.sunDir);
+      m.lookAt(camera.position);
+      m.scale.set(s.w * (0.8 + 0.2 * Math.sin(clock.elapsedTime * 0.2 + s.ph)), 110, 1);
+    });
+  });
+  return <group ref={group}>{seeds.map((_, i) => <mesh key={i} geometry={geo} material={mat} renderOrder={5} frustumCulled={false} />)}</group>;
+}
+
+// ───────────────────────── Floating dust in the sunlight ─────────────────────────
+function DustMotes() {
+  const count = 500;
+  const ref = useRef<THREE.Points>(null);
+  const geo = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    const p = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) { p[i * 3] = (Math.random() - 0.5) * 90; p[i * 3 + 1] = Math.random() * 12; p[i * 3 + 2] = (Math.random() - 0.5) * 90; }
+    g.setAttribute("position", new THREE.BufferAttribute(p, 3));
+    return g;
+  }, []);
+  const mat = useMemo(() => new THREE.PointsMaterial({ color: "#fff3d6", size: 0.09, sizeAttenuation: true, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }), []);
+  useFrame(({ clock }, dt) => {
+    const a = geo.attributes.position as THREE.BufferAttribute, arr = a.array as Float32Array, t = clock.elapsedTime;
+    const wx = Math.cos(weather.windDir) * weather.wind * 0.6, wz = Math.sin(weather.windDir) * weather.wind * 0.6;
+    for (let i = 0; i < count; i++) {
+      arr[i * 3] += (wx + Math.sin(t * 0.5 + i) * 0.15) * dt;
+      arr[i * 3 + 1] += Math.sin(t * 0.7 + i * 1.3) * 0.08 * dt;
+      arr[i * 3 + 2] += (wz + Math.cos(t * 0.4 + i) * 0.15) * dt;
+      if (arr[i * 3] > 45) arr[i * 3] -= 90; if (arr[i * 3] < -45) arr[i * 3] += 90;
+      if (arr[i * 3 + 2] > 45) arr[i * 3 + 2] -= 90; if (arr[i * 3 + 2] < -45) arr[i * 3 + 2] += 90;
+    }
+    a.needsUpdate = true;
+    mat.opacity = (0.25 + weather.golden * 0.5) * (1 - weather.night) * (1 - weather.precip);
+  });
+  return <points ref={ref} geometry={geo} material={mat} frustumCulled={false} />;
 }

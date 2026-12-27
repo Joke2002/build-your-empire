@@ -1,3 +1,4 @@
+import * as THREE from "three";
 // Shared, per-frame weather & time-of-day state. One driver writes it every frame; lighting,
 // rain, snow, clouds, wind-swayed trees and the playing children read it. A plain mutable object
 // (not React state) because it changes 60 times a second.
@@ -20,9 +21,13 @@ export interface WeatherState {
   /** 0 … 1 lightning flash brightness */
   flash: number;
   time: number;
+  /** direction towards the sun (or moon at night), normalised, world space */
+  sunDir: THREE.Vector3;
+  /** 0 … 1 how low the sun is (golden hour) — drives light shafts and colour grading */
+  golden: number;
 }
 
-export const weather: WeatherState = { clouds: 0.3, precip: 0, wind: 0.4, windDir: 0.6, night: 0, phase: 0.3, outage: false, flash: 0, time: 0 };
+export const weather: WeatherState = { clouds: 0.3, precip: 0, wind: 0.4, windDir: 0.6, night: 0, phase: 0.3, outage: false, flash: 0, time: 0, sunDir: new THREE.Vector3(0.5, 0.7, 0.3).normalize(), golden: 0 };
 
 /** Ten-minute weather cycle: clear spell, clouds gather, rain, clearing up. */
 const CYCLE = 600;

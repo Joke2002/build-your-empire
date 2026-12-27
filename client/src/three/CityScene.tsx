@@ -1,15 +1,16 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { MapControls, useGLTF } from "@react-three/drei";
+import { MapControls, MeshReflectorMaterial, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { MapControls as MapControlsImpl } from "three-stdlib";
 import { CHUNK_SIZE, GRID_SIZE, ROAD_IDS, TILE, buildingRect, footprintFor, validatePlacement, type BuildingDefinitionDTO, type CityDTO, type TerritoryDTO } from "@empire/shared";
 import { Buildings, GhostModel } from "./Buildings";
-import { HALF, anchorFromPointer, tileFromWorld } from "./grid";
+import { HALF, anchorFromPointer, fbm, terrainHeight, tileFromWorld } from "./grid";
 import { Roads } from "./Roads";
 import { Pedestrians, Traffic, TrafficLights, useNetwork } from "./Traffic";
 import { Atmosphere } from "./Atmosphere";
 import { Life } from "./Life";
+import { PostFX } from "./PostFX";
 import { weather } from "./weather";
 import { soundSources, updateSound } from "../audio/sound";
 import type { DayNight, Season } from "../store/catalog";
@@ -68,9 +69,45 @@ function CameraBounds({ controls }: { controls: React.RefObject<MapControlsImpl 
   return null;
 }
 
+/** Ripple texture used to distort the river's reflection. */
+const waterRipples = (() => {
+  if (typeof document === "undefined") return null;
+  const n = 128, c = document.createElement("canvas"); c.width = c.height = n;
+  const g = c.getContext("2d")!, img = g.createImageData(n, n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const v = 0.5 + 0.25 * Math.sin((x / n) * Math.PI * 8 + Math.sin((y / n) * Math.PI * 4) * 2) + 0.25 * Math.sin((y / n) * Math.PI * 12 + (x / n) * 6);
+    const i = (y * n + x) * 4; img.data[i] = img.data[i + 1] = img.data[i + 2] = v * 255; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 1);
+  return t;
+})();
+
 /** Ground, surrounding landscape and territory chunks (locked ones are greyed with a price tag). */
-function Terrain({ territories, onTerritory, readOnly, unlockLabel }: { territories: TerritoryDTO[]; onTerritory?: (t: TerritoryDTO) => void; readOnly?: boolean; unlockLabel?: (c: number) => string }) {
+function Terrain({ territories, onTerritory, readOnly, unlockLabel, high }: { territories: TerritoryDTO[]; onTerritory?: (t: TerritoryDTO) => void; readOnly?: boolean; unlockLabel?: (c: number) => string; high: boolean }) {
   const csize = CHUNK_SIZE * TILE;
+  // rolling ground from procedural noise, with grass / dry grass / earth colours
+  const groundGeo = useMemo(() => {
+    const seg = high ? 200 : 110;
+    const g = new THREE.PlaneGeometry(600, 600, seg, seg).rotateX(-Math.PI / 2);
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    const col = new Float32Array(pos.count * 3), c = new THREE.Color();
+    const lush = new THREE.Color("#4f8a3a"), dry = new THREE.Color("#8fa250"), earth = new THREE.Color("#8a6b45"), sand = new THREE.Color("#d9c89a");
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i), y = terrainHeight(x, z);
+      pos.setY(i, y);
+      const n = fbm(x * 0.05 + 3, z * 0.05 - 9, 4), n2 = fbm(x * 0.4, z * 0.4, 2);
+      c.copy(lush).lerp(dry, Math.min(1, Math.max(0, (n - 0.35) * 1.8 + y * 0.04)));
+      c.lerp(earth, Math.max(0, (n2 - 0.72) * 2.2) + Math.max(0, y - 6) * 0.06);
+      const r = Math.abs(z - (HALF + 18));
+      if (r < 10) c.lerp(sand, Math.min(1, (10 - r) / 3));
+      c.multiplyScalar(0.92 + n2 * 0.16);
+      col.set([c.r, c.g, c.b], i * 3);
+    }
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
+  }, [high]);
   const trees = useMemo(() => {
     const pts: [number, number, number][] = [];
     let s = 7;
@@ -79,6 +116,7 @@ function Terrain({ territories, onTerritory, readOnly, unlockLabel }: { territor
       const x = (r() - 0.5) * 260, z = (r() - 0.5) * 260;
       if (Math.abs(x) < HALF + 3 && Math.abs(z) < HALF + 3) continue;
       if (z > HALF + 10 && z < HALF + 26) continue; // river
+      if (Math.abs(z - (HALF + 18)) < 9) continue;
       pts.push([x, z, 0.7 + r() * 0.8]);
     }
     return pts;
@@ -88,8 +126,9 @@ function Terrain({ territories, onTerritory, readOnly, unlockLabel }: { territor
   useEffect(() => {
     const m = new THREE.Matrix4();
     trees.forEach(([x, z, s], i) => {
-      m.compose(new THREE.Vector3(x, 0.5 * s, z), new THREE.Quaternion(), new THREE.Vector3(s, s, s)); trunkRef.current?.setMatrixAt(i, m);
-      m.compose(new THREE.Vector3(x, 1.7 * s, z), new THREE.Quaternion(), new THREE.Vector3(s, s * 1.2, s)); leafRef.current?.setMatrixAt(i, m);
+      const y = terrainHeight(x, z);
+      m.compose(new THREE.Vector3(x, y + 0.5 * s, z), new THREE.Quaternion(), new THREE.Vector3(s, s, s)); trunkRef.current?.setMatrixAt(i, m);
+      m.compose(new THREE.Vector3(x, y + 1.7 * s, z), new THREE.Quaternion(), new THREE.Vector3(s, s * 1.2, s)); leafRef.current?.setMatrixAt(i, m);
     });
     if (trunkRef.current) trunkRef.current.instanceMatrix.needsUpdate = true;
     if (leafRef.current) leafRef.current.instanceMatrix.needsUpdate = true;
@@ -97,18 +136,16 @@ function Terrain({ territories, onTerritory, readOnly, unlockLabel }: { territor
 
   return (
     <group>
-      <mesh rotation-x={-Math.PI / 2} position={[0, -0.05, 0]} receiveShadow>
-        <planeGeometry args={[600, 600]} />
-        <meshStandardMaterial name="grass" color="#5f8f45" roughness={1} />
+      <mesh geometry={groundGeo} position={[0, -0.05, 0]} receiveShadow>
+        <meshStandardMaterial name="grass" color="#ffffff" vertexColors roughness={0.95} />
       </mesh>
-      {/* river south of the city */}
-      <mesh rotation-x={-Math.PI / 2} position={[0, -0.02, HALF + 18]}>
+      {/* river south of the city: a mirror that reflects the banks, trees and sky */}
+      <mesh rotation-x={-Math.PI / 2} position={[0, -0.04, HALF + 18]}>
         <planeGeometry args={[600, 14]} />
-        <meshStandardMaterial color="#3d8fc6" roughness={0.1} metalness={0.3} />
-      </mesh>
-      <mesh rotation-x={-Math.PI / 2} position={[0, -0.03, HALF + 18]}>
-        <planeGeometry args={[600, 18]} />
-        <meshStandardMaterial color="#d9c89a" roughness={1} />
+        {high ? (
+          <MeshReflectorMaterial resolution={512} mirror={0.75} mixBlur={2.5} mixStrength={2.2} blur={[300, 80]} depthScale={0.4} minDepthThreshold={0.6} maxDepthThreshold={1.2}
+            color="#2a6f9e" metalness={0.35} roughness={0.25} distortion={0.35} distortionMap={waterRipples ?? undefined} />
+        ) : <meshStandardMaterial color="#3d8fc6" roughness={0.1} metalness={0.3} />}
       </mesh>
       <instancedMesh ref={trunkRef} args={[undefined, undefined, trees.length]} castShadow>
         <cylinderGeometry args={[0.12, 0.18, 1, 6]} />
@@ -320,12 +357,14 @@ export function CityScene(props: CitySceneProps) {
   return (
     <Canvas
       shadows={high ? "soft" : false}
+      flat={high}
       dpr={high ? [1, 2] : [0.75, 1.25]}
       gl={{ antialias: high, powerPreference: "high-performance", preserveDrawingBuffer: false }}
       camera={{ position: [16, 26, 30], fov: 42, near: 0.5, far: 900 }}
       frameloop="always"
       onPointerMissed={() => mode.kind === "view" && onSelect?.(null)}
-      style={{ touchAction: "none" }}
+      // low quality: a cheap colour grade done by the browser compositor instead of post-processing
+      style={{ touchAction: "none", filter: high ? undefined : "saturate(1.12) contrast(1.05)" }}
     >
       <Atmosphere high={high} dayNight={props.dayNight ?? "auto"} season={props.season ?? "summer"} weatherMode={props.weather ?? "auto"} storm={props.cityEvent === "STORM"} outage={props.cityEvent === "POWER_OUTAGE"} />
       <Suspense fallback={null}><Life city={city} defs={defs} high={high} landmark={props.landmark} season={props.season ?? "summer"} /></Suspense>
@@ -343,7 +382,7 @@ export function CityScene(props: CitySceneProps) {
       />
       <CameraBounds controls={controls} />
       <DevCamera controls={controls} />
-      <Terrain territories={city.territories} onTerritory={props.onTerritory} readOnly={props.readOnly} unlockLabel={props.labels?.unlockFor} />
+      <Terrain territories={city.territories} onTerritory={props.onTerritory} readOnly={props.readOnly} unlockLabel={props.labels?.unlockFor} high={high} />
       <Roads tiles={roadTiles} onTileClick={mode.kind === "view" ? (t) => {
         const r = city.buildings.find((b) => b.x === t.x && b.z === t.z && ROAD_IDS.includes(b.definitionId));
         if (r) onSelect?.(r.id);
@@ -358,6 +397,7 @@ export function CityScene(props: CitySceneProps) {
       {props.landmark && <Suspense fallback={null}><Landmark url={props.landmark} /></Suspense>}
       <Interaction {...props} controls={controls} />
       <SoundDriver />
+      {high && <PostFX />}
     </Canvas>
   );
 }

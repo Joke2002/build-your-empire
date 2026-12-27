@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { footprintFor, type BuildingDefinitionDTO, type CityDTO } from "@empire/shared";
 import { HALF, buildingMatrix, footprintCenter } from "./grid";
 import { weather } from "./weather";
+import { LEAF_SSS_CODE, LEAF_SSS_UNIFORMS, foliageLight } from "./surfaces";
 import { soundSources } from "../audio/sound";
 import { Animals } from "./Animals";
 import { Festive, StreetLights, holidayNow } from "./NightAndHolidays";
@@ -68,8 +69,15 @@ function patchSway(m: THREE.Material) {
       float swayPh = uTime * 1.7 + swayOrigin.x * 0.31 + swayOrigin.z * 0.23 + transformed.y * 0.9;
       transformed.x += sin(swayPh) * 0.05 * swayH * uWind;
       transformed.z += cos(swayPh * 0.83) * 0.035 * swayH * uWind;`);
+    // sunlight shining through the leaves (subsurface scattering, faked)
+    shader.uniforms.uSunDirV = foliageLight.sunDir;
+    shader.uniforms.uSunCol = foliageLight.sunColor;
+    shader.uniforms.uSSS = foliageLight.amount;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\n" + LEAF_SSS_UNIFORMS)
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n" + LEAF_SSS_CODE);
   };
-  m.customProgramCacheKey = () => "sway";
+  m.customProgramCacheKey = () => "sway-sss";
   m.needsUpdate = true;
 }
 
@@ -85,8 +93,11 @@ function WindSway() {
     const id = setInterval(scan, 2500);
     return () => clearInterval(id);
   }, [scene]);
-  useFrame(({ clock }) => {
+  useFrame(({ clock, camera }) => {
     swayUniforms.uTime.value = clock.elapsedTime;
+    // sun direction in view space for the leaf translucency
+    foliageLight.sunDir.value.copy(weather.sunDir).transformDirection(camera.matrixWorldInverse);
+    foliageLight.amount.value = (1 - weather.night) * (1 - weather.precip * 0.6);
     swayUniforms.uWind.value = THREE.MathUtils.lerp(swayUniforms.uWind.value, weather.wind, 0.02);
   });
   return null;

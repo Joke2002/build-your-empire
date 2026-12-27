@@ -15,6 +15,7 @@ import path from "node:path";
 import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
 // GLTFExporter (binary) needs FileReader in Node.
 globalThis.FileReader ??= class {
@@ -29,7 +30,11 @@ const TILE = 2;
 
 // ───────────────────────── Builder ─────────────────────────
 class Model {
-  constructor() { this.parts = new Map(); this.mats = new Map(); this.markers = []; }
+  constructor() { this.parts = new Map(); this.mats = new Map(); this.markers = []; this.wheelSpecs = []; }
+  /** A wheel kept as its own node ("wheel_i") so the game can spin it. */
+  wheel(x, y, z, r, w) { this.wheelSpecs.push({ x, y, z, r, w }); }
+  /** Rounded box resting on y. */
+  rbox(m, w, h, d, x = 0, y = 0, z = 0, r = 0.02, ry = 0) { this.add(m, new RoundedBoxGeometry(w, h, d, 1, Math.min(r, w / 2, h / 2, d / 2)), x, y + h / 2, z, ry); }
   /** Invisible point the game animates: "smoke" (chimney top) or "jet" (fountain nozzle). */
   marker(kind, x, y, z) { this.markers.push([kind, x, y, z]); }
   mat(key, color, o = {}) {
@@ -66,6 +71,34 @@ class Model {
       root.add(mesh);
     }
     this.markers.forEach(([kind, x, y, z], i) => { const o = new THREE.Object3D(); o.name = `${kind}_${i}`; o.position.set(x, y, z); root.add(o); });
+    if (this.wheelSpecs.length) {
+      const tireM = this.mats.get(this.mat("tire", "#18181a", { roughness: 0.92 }));
+      const rimM = this.mats.get(this.mat("rim", "#c9ced4", { roughness: 0.22, metalness: 0.95 }));
+      const hubM = this.mats.get(this.mat("hub", "#2b2d31", { roughness: 0.5, metalness: 0.6 }));
+      const cache = new Map();
+      this.wheelSpecs.forEach(({ x, y, z, r, w }, i) => {
+        const g = new THREE.Group(); g.name = `wheel_${i}`; g.position.set(x, y, z);
+        const key = `${r}|${w}`;
+        if (cache.has(key)) { for (const src of cache.get(key)) { const m = new THREE.Mesh(src.geometry, src.material); m.castShadow = src.castShadow; g.add(m); } root.add(g); return; }
+        // tyre: a lathe with rounded shoulders, axis along x
+        const pts = []; const hw = w / 2;
+        for (let k = 0; k <= 4; k++) { const a = -Math.PI / 2 + (k / 4) * Math.PI; pts.push(new THREE.Vector2(r - 0.025 + Math.cos(a) * 0.025, Math.sin(a) * hw)); }
+        pts.unshift(new THREE.Vector2(r * 0.62, -hw)); pts.push(new THREE.Vector2(r * 0.62, hw));
+        const tyre = new THREE.LatheGeometry(pts, 16); tyre.rotateZ(Math.PI / 2);
+        const tm = new THREE.Mesh(tyre, tireM); tm.castShadow = true; g.add(tm);
+        // rim: dish + five spokes + hub, on both faces
+        const rimParts = [];
+        for (const side of [-1, 1]) {
+          const dish = new THREE.CylinderGeometry(r * 0.64, r * 0.64, 0.012, 18); dish.rotateZ(Math.PI / 2); dish.translate(side * (hw - 0.004), 0, 0); rimParts.push(dish);
+          for (let k = 0; k < 5; k++) { const sp = new THREE.BoxGeometry(0.012, r * 1.05, 0.03); sp.rotateX((k / 5) * Math.PI * 2); sp.translate(side * (hw + 0.004), 0, 0); rimParts.push(sp); }
+        }
+        const rimG = mergeGeometries(rimParts.map((q) => { const n = q.index ? q.toNonIndexed() : q; for (const a of Object.keys(n.attributes)) if (a !== "position" && a !== "normal") n.deleteAttribute(a); return n; }));
+        g.add(new THREE.Mesh(rimG, rimM));
+        const hub = new THREE.CylinderGeometry(r * 0.2, r * 0.2, w + 0.02, 10); hub.rotateZ(Math.PI / 2); g.add(new THREE.Mesh(hub, hubM));
+        cache.set(key, [...g.children]);
+        root.add(g);
+      });
+    }
     return root;
   }
 }
@@ -1039,9 +1072,120 @@ function profile(M, mat, pts, width, x = 0, bevel = 0.03) {
   g.translate(0, 0, -(width - bevel * 2) / 2); g.rotateY(-Math.PI / 2);
   M.add(mat, g, x, 0, 0);
 }
-function wheels(M, P, xs, zs, r = 0.13) {
-  const tire = M.mat("tire", "#1d1d1f", { roughness: 0.9 }), rim = M.mat("rim", "#c7ccd1", { roughness: 0.3, metalness: 0.9 });
-  for (const x of xs) for (const z of zs) { M.cyl(tire, r, r, 0.1, x, r, z, 18, 0, Math.PI / 2); M.cyl(rim, r * 0.58, r * 0.58, 0.105, x, r, z, 12, 0, Math.PI / 2); }
+function wheels(M, P, xs, zs, r = 0.13, w = 0.1) {
+  for (const x of xs) for (const z of zs) M.wheel(x, r, z, r, w);
+}
+
+/**
+ * Smooth car body: cross-sections along the car's length (rounded trapezoids), interpolated with
+ * Catmull-Rom so the body flows like a real car instead of a stack of boxes.
+ * keys: [z, yBottom, yTop, halfWidthBottom, halfWidthTop, cornerRadius]
+ */
+function loft(M, mat, keys, steps = 28, around = 6) {
+  const lerpKey = (t) => {
+    const n = keys.length - 1, f = t * n, i = Math.min(n - 1, Math.floor(f)), u = f - i;
+    const k0 = keys[Math.max(0, i - 1)], k1 = keys[i], k2 = keys[i + 1], k3 = keys[Math.min(n, i + 2)];
+    return k1.map((_, j) => {
+      const p0 = k0[j], p1 = k1[j], p2 = k2[j], p3 = k3[j];
+      return 0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u);
+    });
+  };
+  const ring = ([z, y0, y1, w0, w1, r]) => {
+    r = Math.max(0.004, Math.min(r, (y1 - y0) / 2.05, w0 * 0.95, w1 * 0.95));
+    const corners = [[w0 - r, y0 + r, -Math.PI / 2, 0], [w1 - r, y1 - r, 0, Math.PI / 2], [-w1 + r, y1 - r, Math.PI / 2, Math.PI], [-w0 + r, y0 + r, Math.PI, Math.PI * 1.5]];
+    const pts = [];
+    for (const [cx, cy, a0, a1] of corners) for (let k = 0; k <= around; k++) { const a = a0 + (a1 - a0) * (k / around); pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, z]); }
+    return pts;
+  };
+  const rings = []; for (let i = 0; i <= steps; i++) rings.push(ring(lerpKey(i / steps)));
+  const N = rings[0].length, pos = [], idx = [];
+  for (const rg of rings) for (const p of rg) pos.push(...p);
+  for (let i = 0; i < steps; i++) for (let k = 0; k < N; k++) {
+    const a = i * N + k, b = i * N + ((k + 1) % N), c = (i + 1) * N + k, d = (i + 1) * N + ((k + 1) % N);
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  M.add(mat, g);
+  // end caps (flat, own normals)
+  for (const [rg, dir] of [[rings[0], -1], [rings[steps], 1]]) {
+    const cz = rg[0][2]; const cy = rg.reduce((s, p) => s + p[1], 0) / N;
+    const cp = [0, cy, cz], cpos = [], cidx = [];
+    cpos.push(...cp); for (const p of rg) cpos.push(...p);
+    for (let k = 0; k < N; k++) { const a = 1 + k, b = 1 + ((k + 1) % N); if (dir > 0) cidx.push(0, a, b); else cidx.push(0, b, a); }
+    const cg = new THREE.BufferGeometry(); cg.setAttribute("position", new THREE.Float32BufferAttribute(cpos, 3)); cg.setIndex(cidx); cg.computeVertexNormals();
+    M.add(mat, cg);
+  }
+}
+
+/** Realistic passenger car built from smooth lofted panels, glass greenhouse, pillars and trim. */
+function realCar(color, kind = "sedan") {
+  const M = new Model(); const P = palette(M);
+  const body = M.mat("body", color, { roughness: 0.18, metalness: 0.65 });
+  const trimD = M.mat("trimDark", "#16181b", { roughness: 0.55 }), chrome = M.mat("chrome", "#e6e9ec", { roughness: 0.12, metalness: 1 });
+  const glass = M.mat("glass", "#1d2b38", { roughness: 0.05, metalness: 0.7 });
+  const head = M.mat("headlight", "#fffbe8", { emissive: "#fff1c1", emissiveIntensity: 1.2, roughness: 0.1 });
+  const tail = M.mat("taillight", "#b3001b", { emissive: "#ff1f3d", emissiveIntensity: 0.35, roughness: 0.2 });
+  const suv = kind === "suv", hatch = kind === "hatch";
+  const L = hatch ? 0.64 : 0.76, W = suv ? 0.35 : 0.32, belt = suv ? 0.42 : 0.35, clear = suv ? 0.12 : 0.09, roof = suv ? 0.72 : hatch ? 0.58 : 0.565;
+  // lower body: nose low, rising to the beltline, trunk/hatch at the back
+  loft(M, body, [
+    [-L, clear + 0.04, belt - 0.03, W - 0.05, W - 0.07, 0.05],
+    [-L + 0.06, clear + 0.01, belt, W - 0.01, W - 0.03, 0.06],
+    [-L * 0.55, clear, belt + 0.005, W, W - 0.02, 0.07],
+    [0, clear, belt, W, W - 0.02, 0.07],
+    [L * 0.5, clear, belt - 0.03, W, W - 0.03, 0.07],
+    [L - 0.08, clear + 0.01, belt - 0.07, W - 0.02, W - 0.05, 0.06],
+    [L, clear + 0.04, belt - 0.11, W - 0.07, W - 0.09, 0.04],
+  ], 30, 5);
+  // greenhouse (glass) with tumblehome: narrower at the roof
+  const ws = hatch ? 0.26 : 0.3, rr = hatch ? -L + 0.04 : suv ? -L + 0.06 : -0.52, roofF = hatch ? 0.06 : 0.05, roofR = hatch ? -L + 0.1 : suv ? -L + 0.12 : -0.3;
+  const gw = W - 0.035, gt = W - 0.09;
+  loft(M, glass, [
+    [rr, belt - 0.01, belt + 0.01, gw, gw - 0.01, 0.02],
+    [roofR, belt - 0.01, roof - 0.005, gw, gt, 0.05],
+    [(roofR + roofF) / 2, belt - 0.01, roof + 0.008, gw, gt, 0.05],
+    [roofF, belt - 0.01, roof - 0.005, gw, gt, 0.05],
+    [ws, belt - 0.01, belt + 0.01, gw, gw - 0.01, 0.02],
+  ], 22, 4);
+  // roof skin, pillars
+  loft(M, body, [[roofR + 0.02, roof - 0.03, roof + 0.012, gt + 0.01, gt - 0.01, 0.03], [(roofR + roofF) / 2, roof - 0.02, roof + 0.02, gt + 0.012, gt - 0.008, 0.03], [roofF - 0.02, roof - 0.03, roof + 0.012, gt + 0.01, gt - 0.01, 0.03]], 10, 3);
+  for (const s of [-1, 1]) {
+    // blacked-out B-pillar between the side windows (follows the tumblehome)
+    M.add(trimD, new THREE.BoxGeometry(0.012, roof - belt - 0.02, 0.05), s * ((gw + gt) / 2 + 0.006), (belt + roof) / 2, hatch ? -0.18 : -0.1, 0, 0, s * 0.16);
+    // wheel arch trim, side skirt, door seams and handles
+    for (const z of [-L * 0.62, L * 0.62]) { const arch = new THREE.TorusGeometry(suv ? 0.175 : 0.155, 0.018, 6, 14, Math.PI); arch.rotateY(Math.PI / 2); M.add(trimD, arch, s * (W + 0.002), suv ? 0.15 : 0.13, z); }
+    M.rbox(trimD, 0.02, 0.035, L * 0.7, s * (W - 0.004), clear + 0.005, 0, 0.01);
+    M.box(trimD, 0.004, belt - clear - 0.06, 0.004, s * (W + 0.001), clear + 0.04, 0.03);
+    M.box(trimD, 0.004, belt - clear - 0.06, 0.004, s * (W + 0.001), clear + 0.04, hatch ? -0.3 : -0.33);
+    for (const z of [0.0, hatch ? -0.33 : -0.36]) M.rbox(chrome, 0.012, 0.014, 0.05, s * (W + 0.004), belt - 0.06, z + 0.06, 0.006);
+    M.rbox(body, 0.06, 0.04, 0.07, s * (gw + 0.035), belt + 0.02, ws - 0.04, 0.012); // mirror
+    // lights: headlight lens wrapped to the side, tail strip
+    M.rbox(head, 0.11, 0.045, 0.04, s * (W - 0.11), belt - 0.105, L - 0.03, 0.015);
+    M.rbox(chrome, 0.12, 0.05, 0.03, s * (W - 0.11), belt - 0.11, L - 0.045, 0.012);
+    M.rbox(tail, 0.12, 0.04, 0.03, s * (W - 0.1), belt - 0.07, -L + 0.012, 0.012);
+  }
+  // bumpers, grille, plates
+  M.rbox(trimD, W * 2 - 0.05, 0.07, 0.07, 0, clear + 0.0, L - 0.01, 0.03);
+  M.rbox(trimD, W * 2 - 0.05, 0.07, 0.07, 0, clear + 0.0, -L + 0.01, 0.03);
+  M.rbox(trimD, W * 0.9, 0.06, 0.02, 0, belt - 0.15, L + 0.008, 0.01);
+  for (let i = 0; i < 3; i++) M.box(chrome, W * 0.88, 0.006, 0.006, 0, belt - 0.145 + i * 0.018, L + 0.02);
+  const pl = M.mat("plate", "#f8f9fa", { roughness: 0.4 });
+  M.box(pl, 0.17, 0.05, 0.012, 0, clear + 0.08, L + 0.03); M.box(pl, 0.17, 0.05, 0.012, 0, belt - 0.14, -L - 0.004);
+  if (suv) { for (const s of [-1, 1]) M.rbox(chrome, 0.02, 0.02, -roofR + roofF - 0.04, s * (gt - 0.03), roof + 0.012, (roofR + roofF) / 2, 0.008); }
+  wheels(M, P, [-W + 0.045, W - 0.045], [-L * 0.62, L * 0.62], suv ? 0.155 : 0.135, 0.09);
+  if (kind === "taxi") {
+    const sign = M.mat("taxiSign", "#fffbe6", { emissive: "#ffd60a", emissiveIntensity: 0.8 });
+    M.rbox(sign, 0.26, 0.07, 0.11, 0, roof + 0.02, (roofR + roofF) / 2, 0.02);
+    const check = M.mat("checker", "#1b1b1b");
+    for (let i = 0; i < 8; i++) for (const s of [-1, 1]) if (i % 2) M.box(check, 0.004, 0.035, 0.06, s * (W + 0.003), belt - 0.07, -0.24 + i * 0.06);
+  }
+  if (kind === "police") {
+    const blue = M.mat("policeBlue", "#1d3557"), lr = M.mat("lightRed", "#ff1744", { emissive: "#ff1744", emissiveIntensity: 1 }), lb = M.mat("lightBlue", "#2979ff", { emissive: "#2979ff", emissiveIntensity: 1 });
+    for (const s of [-1, 1]) M.box(blue, 0.004, 0.08, L * 1.3, s * (W + 0.003), belt - 0.14, 0);
+    const mid = (roofR + roofF) / 2;
+    M.rbox(trimD, 0.42, 0.035, 0.1, 0, roof + 0.015, mid, 0.015); M.rbox(lr, 0.18, 0.05, 0.085, -0.1, roof + 0.03, mid, 0.02); M.rbox(lb, 0.18, 0.05, 0.085, 0.1, roof + 0.03, mid, 0.02);
+  }
+  return M;
 }
 function carLights(M, w, zf, zr, y = 0.27, yr = 0.29) {
   const head = M.mat("headlight", "#fffbe8", { emissive: "#fff1c1", emissiveIntensity: 1.2, roughness: 0.2 });
@@ -1189,10 +1333,10 @@ function sweeper() {
   return M;
 }
 export const VEHICLES = [
-  ["sedan_red", () => sedan("#c1121f")], ["sedan_blue", () => sedan("#1d4e89")], ["sedan_white", () => sedan("#f1f3f5")], ["sedan_black", () => sedan("#1b1b1e")], ["sedan_silver", () => sedan("#a9b1ba")],
-  ["hatch_green", () => sedan("#2a9d8f", "hatch")], ["hatch_orange", () => sedan("#f77f00", "hatch")], ["hatch_sky", () => sedan("#8ecae6", "hatch")],
-  ["suv_grey", () => sedan("#5c677d", "suv")], ["suv_maroon", () => sedan("#6a040f", "suv")], ["suv_olive", () => sedan("#606c38", "suv")],
-  ["taxi", () => sedan("#ffc300", "taxi")], ["police", () => sedan("#f8f9fa", "police")],
+  ["sedan_red", () => realCar("#b5121b")], ["sedan_blue", () => realCar("#1d4e89")], ["sedan_white", () => realCar("#eef1f4")], ["sedan_black", () => realCar("#141417")], ["sedan_silver", () => realCar("#a9b1ba")],
+  ["hatch_green", () => realCar("#2a9d8f", "hatch")], ["hatch_orange", () => realCar("#f77f00", "hatch")], ["hatch_sky", () => realCar("#8ecae6", "hatch")],
+  ["suv_grey", () => realCar("#5c677d", "suv")], ["suv_maroon", () => realCar("#6a040f", "suv")], ["suv_olive", () => realCar("#606c38", "suv")],
+  ["taxi", () => realCar("#ffc300", "taxi")], ["police", () => realCar("#f8f9fa", "police")],
   ["van_white", () => van("#f8f9fa")], ["pickup_blue", () => pickup("#3a6ea5")], ["bus", () => busDetailed()], ["truck", () => truck()],
   ["fire_truck", () => fireTruck()], ["ambulance", () => ambulance()], ["school_bus", () => schoolBus()], ["sweeper", () => sweeper()],
 ];
